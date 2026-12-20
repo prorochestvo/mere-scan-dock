@@ -25,3 +25,6 @@ coverage/
 # Local secrets
 .env
 .env.*
+
+# Local session handoffs (may hold private network details)
+logs/
