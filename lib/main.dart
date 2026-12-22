@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
@@ -55,7 +56,9 @@ class _ScanScreenState extends State<ScanScreen> {
       final t = trace = await DebugTrace.open();
       client = WsdClient(scannerEndpoint(input), trace: t.call);
       final page = await scanOnePage(client);
-      final pdf = await buildPdf([page]);
+      final dir = await Directory.systemTemp.createTemp('scan');
+      final processed = await processPage(page, directory: dir, index: 0);
+      final pdf = await buildPdf([processed]);
       setState(() {
         _pdf = pdf;
         _status = 'Scan complete. Trace: ${t.file.path}';
