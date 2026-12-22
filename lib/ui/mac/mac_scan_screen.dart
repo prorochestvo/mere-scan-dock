@@ -72,8 +72,9 @@ class _MacScanScreenState extends State<MacScanScreen> {
   bool _actualSize = false;
   bool _adjustmentsOpen = false;
 
-  /// The error text the user dismissed; the card hides while it is current.
-  String? _dismissedError;
+  /// The status serial of the error the user dismissed; the card hides
+  /// while that error is current.
+  int? _dismissedError;
 
   ScanSession get _s => widget.session;
 
@@ -347,7 +348,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
   Widget _viewerArea(ScanColors colors, List<ProcessedPage> pages) {
     final preview = _s.previewPage;
     final selected = _s.selectedPage;
-    final showError = _s.statusIsError && _dismissedError != _s.status;
+    final showError = _s.statusIsError && _dismissedError != _s.statusSerial;
     Widget content;
     if (preview != null) {
       content = Padding(
@@ -436,7 +437,8 @@ class _MacScanScreenState extends State<MacScanScreen> {
                   ? 'Cannot reach the scanner'
                   : 'The action failed',
               message: _s.status,
-              onDismiss: () => setState(() => _dismissedError = _s.status),
+              onDismiss: () =>
+                  setState(() => _dismissedError = _s.statusSerial),
               onRetry: _s.canRetry
                   ? () => _s.retry(address: _address.text)
                   : null,

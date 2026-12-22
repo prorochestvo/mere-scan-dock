@@ -140,6 +140,29 @@ void main() {
     expect(raw, isEmpty);
   });
 
+  test('a scan started on the ready notification keeps its progress', () async {
+    await connect();
+    Future<void>? second;
+    void startNext() {
+      if (second == null && h.session.phase == SessionPhase.ready) {
+        fake.stallAt = 1000;
+        second = h.session.scanNextPage();
+      }
+    }
+
+    final first = h.session.preview();
+    h.session.addListener(startNext);
+    await first;
+    h.session.removeListener(startNext);
+    expect(second, isNotNull);
+    await fake.stalled.future;
+    expect(h.session.phase, SessionPhase.scanning);
+    expect(h.session.progress, isNotNull);
+    expect(h.session.progressTimerActive, isTrue);
+    await h.session.cancel();
+    await second;
+  });
+
   test('a second tap during a scan starts no second job', () async {
     await connect();
     fake.stallAt = 1000;

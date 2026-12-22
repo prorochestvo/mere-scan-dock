@@ -187,6 +187,32 @@ void main() {
     expect(t.widget<Text>(find.byKey(const Key('page-badge'))).data, '1');
   });
 
+  screenTest('the rotate button turns the selected page', (t) async {
+    await pumpScreen(t);
+    await connect(t);
+    await scanPage(t, 1);
+    await t.tap(find.byKey(const Key('rotate')));
+    await t.pump();
+    expect(h.session.pages.single.quarterTurns, 1);
+  });
+
+  screenTest('a dismissed error shows again when it repeats', (t) async {
+    await pumpScreen(t);
+    for (var attempt = 0; attempt < 2; attempt++) {
+      await t.tap(find.byKey(const Key('settings-button')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('address')), 'host:99999');
+      await t.tap(find.byKey(const Key('connect')));
+      await t.pump();
+      await t.tap(find.byKey(const Key('settings-done')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('error-card')), findsOneWidget);
+      await t.tap(find.text('Dismiss'));
+      await t.pump();
+      expect(find.byKey(const Key('error-card')), findsNothing);
+    }
+  });
+
   screenTest('a long press then a drag reorders the pages', (t) async {
     await pumpScreen(t);
     await connect(t);

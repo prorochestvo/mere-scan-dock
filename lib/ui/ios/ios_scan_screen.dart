@@ -53,8 +53,9 @@ class IosScanScreen extends StatefulWidget {
 class _IosScanScreenState extends State<IosScanScreen> {
   final _address = TextEditingController();
 
-  /// The error text that the user dismissed; the card stays hidden for it.
-  String? _dismissed;
+  /// The status serial of the error the user dismissed; the card stays
+  /// hidden for that error only.
+  int? _dismissed;
 
   ScanSession get _s => widget.session;
 
@@ -235,7 +236,7 @@ class _IosScanScreenState extends State<IosScanScreen> {
   }
 
   Widget _errorCard() {
-    if (!_s.statusIsError || _s.status == _dismissed) {
+    if (!_s.statusIsError || _s.statusSerial == _dismissed) {
       return const SizedBox.shrink();
     }
     final denied = _s.localNetworkDenied;
@@ -247,7 +248,7 @@ class _IosScanScreenState extends State<IosScanScreen> {
             ? 'Local network access may be denied'
             : 'Something went wrong',
         message: _s.status,
-        onDismiss: () => setState(() => _dismissed = _s.status),
+        onDismiss: () => setState(() => _dismissed = _s.statusSerial),
         onRetry: _s.canRetry
             ? () => unawaited(_s.retry(address: _address.text))
             : null,
@@ -305,10 +306,26 @@ class _IosScanScreenState extends State<IosScanScreen> {
       );
     } else if (selected != null && selected < pages.length) {
       final page = pages[selected];
-      content = PageViewer(
-        key: const Key('viewer-page'),
-        file: page.file,
-        quarterTurns: page.quarterTurns,
+      content = Stack(
+        children: [
+          Positioned.fill(
+            child: PageViewer(
+              key: const Key('viewer-page'),
+              file: page.file,
+              quarterTurns: page.quarterTurns,
+            ),
+          ),
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: IconButton.filledTonal(
+              key: const Key('rotate'),
+              tooltip: 'Rotate',
+              icon: const Icon(Icons.rotate_right),
+              onPressed: () => _s.rotate(selected),
+            ),
+          ),
+        ],
       );
     } else {
       content = Text(

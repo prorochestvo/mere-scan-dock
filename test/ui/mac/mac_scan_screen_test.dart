@@ -347,6 +347,10 @@ void main() {
     await t.tap(find.text('Dismiss'));
     await t.pump();
     expect(find.byType(ErrorCard), findsNothing);
+    // The same error again shows a new card.
+    await t.tap(find.byKey(const Key('connect')));
+    await t.pump();
+    expect(find.byType(ErrorCard), findsOneWidget);
   });
 
   group('Save As', () {

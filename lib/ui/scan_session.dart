@@ -124,6 +124,7 @@ class ScanSession extends ChangeNotifier {
   SessionPhase _phase = SessionPhase.disconnected;
   String _status = 'Enter the scanner address, then connect.';
   bool _statusIsError = false;
+  int _statusSerial = 0;
   String _address = '';
   ScannerCapabilities? _caps;
   String? _colorMode;
@@ -164,6 +165,10 @@ class ScanSession extends ChangeNotifier {
   SessionPhase get phase => _phase;
   String get status => _status;
   bool get statusIsError => _statusIsError;
+
+  /// Changes each time the status is set, also to the same text. A screen
+  /// keys an error dismissal to it, so a repeated error shows again.
+  int get statusSerial => _statusSerial;
   String get address => _address;
   ScannerCapabilities? get capabilities => _caps;
   String? get colorMode => _colorMode;
@@ -386,6 +391,8 @@ class ScanSession extends ChangeNotifier {
     Directory? rawDir;
     ProcessedPage? processed;
     var published = false;
+    String? endStatus;
+    var endError = false;
     try {
       dir = await _sessionDir();
       rawDir = await dir.createTemp('raw-');
@@ -441,37 +448,41 @@ class ScanSession extends ChangeNotifier {
         _clearPreview();
         _pages.add(processed);
       }
-      _phase = SessionPhase.ready;
-      _setStatus(
-        isPreview
-            ? 'Preview ready. Adjust the sheet, then scan the page.'
-            : '${_pages.length} ${_pages.length == 1 ? 'page' : 'pages'} '
-                  'scanned. Change the sheet and scan the next page, or '
-                  'export the document.',
-      );
+      endStatus = isPreview
+          ? 'Preview ready. Adjust the sheet, then scan the page.'
+          : '${_pages.length} ${_pages.length == 1 ? 'page' : 'pages'} '
+                'scanned. Change the sheet and scan the next page, or '
+                'export the document.';
     } on _SessionDisposed {
       // The session is gone; the finally block removes the files.
     } on Exception catch (e) {
       if (!_disposed) {
-        _phase = SessionPhase.ready;
         if (isLocalNetworkDenied(e)) {
           _retry = isPreview ? _Retry.preview : _Retry.scan;
         }
-        _setStatus(
-          e is ScanCancelled && _stoppedInBackground
-              ? 'The scan stopped because the app went to the background. '
-                    'Completed pages are kept.'
-              : describeError(e, context: ErrorContext.scan),
-          error: e is! ScanCancelled,
-        );
+        endStatus = e is ScanCancelled && _stoppedInBackground
+            ? 'The scan stopped because the app went to the background. '
+                  'Completed pages are kept.'
+            : describeError(e, context: ErrorContext.scan);
+        endError = e is! ScanCancelled;
       }
     } finally {
+      // Clean up before the session reports ready: a listener can start
+      // the next scan on that notification.
       _processing = false;
       _stopProgress();
       unawaited(_releaseWakelock());
       _deleteQuietly(rawDir);
       if (!published) _deleteQuietly(processed?.file);
       _endFileOperation(dir);
+      if (!_disposed) {
+        _phase = SessionPhase.ready;
+        if (endStatus != null) {
+          _status = endStatus;
+          _statusIsError = endError;
+          _statusSerial++;
+        }
+      }
       _notify();
     }
   }
@@ -679,6 +690,7 @@ class ScanSession extends ChangeNotifier {
   void _setStatus(String text, {bool error = false}) {
     _status = text;
     _statusIsError = error;
+    _statusSerial++;
     _notify();
   }
 
