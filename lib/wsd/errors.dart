@@ -87,8 +87,10 @@ String faultSubcodeName(WsdFault fault) {
 
 /// Maps a SOAP fault to a typed failure.
 ///
-/// `ClientErrorNoImagesAvailable` and `ServerErrorNotAcceptingJobs` are
-/// handled by the caller before this mapping.
+/// `createScanJob` handles `ServerErrorNotAcceptingJobs` (busy retry) and
+/// `retrieveImage` handles `ClientErrorNoImagesAvailable` (null result)
+/// before this mapping. Other callers get [ScannerBusy] or [ScannerFault]
+/// for these subcodes.
 ScanFailure failureFromFault(WsdFault fault) =>
     switch (faultSubcodeName(fault)) {
       'ClientErrorInvalidArgs' => InvalidScanArguments(fault),
