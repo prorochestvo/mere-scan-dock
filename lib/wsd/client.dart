@@ -71,12 +71,12 @@ class WsdClient {
     ScanSettings s, {
     required String jobName,
   }) async {
+    // Element order and the absence of MustHonor follow a request that this
+    // project's target scanner is known to accept. The final parameters in
+    // the response report any value the scanner substituted.
     final res = await _call(ScanAction.createScanJob, (b) {
-      void must(String name, Object value) => b.element(
-        name,
-        attributes: {'sca:MustHonor': 'true'},
-        nest: value.toString(),
-      );
+      void text(String name, Object value) =>
+          b.element(name, nest: value.toString());
       b.element(
         'sca:CreateScanJobRequest',
         nest: () => b.element(
@@ -85,50 +85,46 @@ class WsdClient {
             b.element(
               'sca:JobDescription',
               nest: () {
-                b.element('sca:JobName', nest: jobName);
-                b.element('sca:JobOriginatingUserName', nest: 'Mere Scan Dock');
+                text('sca:JobName', jobName);
+                text('sca:JobOriginatingUserName', 'Mere Scan Dock');
               },
             );
             b.element(
               'sca:DocumentParameters',
               nest: () {
-                must('sca:Format', s.format);
-                must('sca:ImagesToTransfer', 1);
-                must('sca:InputSource', 'Platen');
+                text('sca:Format', s.format);
+                text('sca:ImagesToTransfer', 1);
                 b.element(
                   'sca:InputSize',
                   nest: () => b.element(
                     'sca:InputMediaSize',
                     nest: () {
-                      b.element('sca:Width', nest: '${s.width}');
-                      b.element('sca:Height', nest: '${s.height}');
+                      text('sca:Width', s.width);
+                      text('sca:Height', s.height);
                     },
                   ),
                 );
+                text('sca:InputSource', 'Platen');
                 b.element(
                   'sca:MediaSides',
                   nest: () => b.element(
                     'sca:MediaFront',
                     nest: () {
+                      text('sca:ColorProcessing', s.colorMode);
+                      b.element(
+                        'sca:Resolution',
+                        nest: () {
+                          text('sca:Width', s.resolution);
+                          text('sca:Height', s.resolution);
+                        },
+                      );
                       b.element(
                         'sca:ScanRegion',
                         nest: () {
-                          b.element('sca:ScanRegionXOffset', nest: '0');
-                          b.element('sca:ScanRegionYOffset', nest: '0');
-                          b.element('sca:ScanRegionWidth', nest: '${s.width}');
-                          b.element(
-                            'sca:ScanRegionHeight',
-                            nest: '${s.height}',
-                          );
-                        },
-                      );
-                      must('sca:ColorProcessing', s.colorMode);
-                      b.element(
-                        'sca:Resolution',
-                        attributes: {'sca:MustHonor': 'true'},
-                        nest: () {
-                          b.element('sca:Width', nest: '${s.resolution}');
-                          b.element('sca:Height', nest: '${s.resolution}');
+                          text('sca:ScanRegionXOffset', 0);
+                          text('sca:ScanRegionYOffset', 0);
+                          text('sca:ScanRegionWidth', s.width);
+                          text('sca:ScanRegionHeight', s.height);
                         },
                       );
                     },
@@ -154,12 +150,12 @@ class WsdClient {
       b.element(
         'sca:RetrieveImageRequest',
         nest: () {
-          b.element('sca:JobId', nest: job.jobId);
-          b.element('sca:JobToken', nest: job.jobToken);
           b.element(
             'sca:DocumentDescription',
             nest: () => b.element('sca:DocumentName', nest: documentName),
           );
+          b.element('sca:JobId', nest: job.jobId);
+          b.element('sca:JobToken', nest: job.jobToken);
         },
       );
     }, transferTimeout);
@@ -170,8 +166,13 @@ class WsdClient {
     }
     final parts = parseMultipart(res.bytes, type);
     if (parts.isEmpty) throw WsdProtocolException('empty MTOM response');
+    for (final p in parts) {
+      _trace('mime part', '${p.headers}\nbytes=${p.body.length}');
+    }
     final root = _rootPart(parts, type);
-    final body = parseBody(utf8.decode(root.body), httpStatus: res.code);
+    final rootText = utf8.decode(root.body, allowMalformed: true);
+    _trace('response RetrieveImage envelope', rootText);
+    final body = parseBody(rootText, httpStatus: res.code);
     final include = body
         .findAllElements('Include', namespace: Ns.xop)
         .firstOrNull;
@@ -244,9 +245,9 @@ class WsdClient {
     );
     if (r.statusCode < 200 || r.statusCode >= 300) {
       try {
-        parseBody(res.text, httpStatus: r.statusCode);
+        parseBody(res.text, httpStatus: r.statusCode); // throws WsdFault
       } on WsdProtocolException {
-        throw WsdProtocolException('$op returned HTTP ${r.statusCode}');
+        // No SOAP fault in the body: report the HTTP status below.
       }
       throw WsdProtocolException('$op returned HTTP ${r.statusCode}');
     }

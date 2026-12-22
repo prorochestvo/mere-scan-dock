@@ -94,9 +94,10 @@ void main() {
       expect(page.job.pixelsPerLine, 850);
       expect((page.dpiX, page.dpiY), (100, 100));
       final create = fake.requests[1];
-      expect(create, contains('<sca:ImagesToTransfer sca:MustHonor="true">1<'));
-      expect(create, contains('<sca:InputSource sca:MustHonor="true">Platen<'));
-      expect(create, contains('<sca:Format sca:MustHonor="true">jfif<'));
+      expect(create, contains('<sca:ImagesToTransfer>1<'));
+      expect(create, contains('<sca:InputSource>Platen<'));
+      expect(create, contains('<sca:Format>jfif<'));
+      expect(create, isNot(contains('MustHonor')));
       expect(fake.requests[2], contains('<sca:JobToken>token-7<'));
     });
 

@@ -50,17 +50,19 @@ class _ScanScreenState extends State<ScanScreen> {
       _status = 'Scanning. A large page can take several minutes.';
     });
     WsdClient? client;
+    DebugTrace? trace;
     try {
-      final trace = await DebugTrace.open();
-      client = WsdClient(scannerEndpoint(input), trace: trace.call);
+      final t = trace = await DebugTrace.open();
+      client = WsdClient(scannerEndpoint(input), trace: t.call);
       final page = await scanOnePage(client);
       final pdf = await buildPdf([page]);
       setState(() {
         _pdf = pdf;
-        _status = 'Scan complete. Trace: ${trace.file.path}';
+        _status = 'Scan complete. Trace: ${t.file.path}';
       });
     } on Exception catch (e) {
-      setState(() => _status = 'Scan failed: $e');
+      final where = trace == null ? '' : '\nTrace: ${trace.file.path}';
+      setState(() => _status = 'Scan failed: $e$where');
     } finally {
       client?.close();
       setState(() => _busy = false);
