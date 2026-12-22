@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -33,12 +34,27 @@ class ProcessedPage {
     required this.dpiX,
     required this.dpiY,
     required this.isJpeg,
-  });
+    this.quarterTurns = 0,
+  }) : assert(quarterTurns >= 0 && quarterTurns <= 3);
   final File file;
   final int widthPx, heightPx, dpiX, dpiY;
 
   /// True when the file holds the scanner JPEG unchanged.
   final bool isJpeg;
+
+  /// Clockwise quarter turns (0-3) applied on display and export. The stored
+  /// JPEG does not change.
+  final int quarterTurns;
+
+  ProcessedPage copyWith({int? quarterTurns}) => ProcessedPage(
+    file: file,
+    widthPx: widthPx,
+    heightPx: heightPx,
+    dpiX: dpiX,
+    dpiY: dpiY,
+    isJpeg: isJpeg,
+    quarterTurns: quarterTurns ?? this.quarterTurns,
+  );
 }
 
 /// Decodes and stores a page in [directory].
@@ -252,14 +268,23 @@ Future<Uint8List> buildPdf(List<ProcessedPage> pages) => Isolate.run(() {
   final doc = pw.Document();
   for (final p in pages) {
     final bytes = p.file.readAsBytesSync();
+    final w = p.widthPx * 72 / p.dpiX;
+    final h = p.heightPx * 72 / p.dpiY;
+    final odd = p.quarterTurns.isOdd;
     doc.addPage(
       pw.Page(
-        pageFormat: PdfPageFormat(
-          p.widthPx * 72 / p.dpiX,
-          p.heightPx * 72 / p.dpiY,
-        ),
+        pageFormat: PdfPageFormat(odd ? h : w, odd ? w : h),
         margin: pw.EdgeInsets.zero,
-        build: (_) => pw.Image(pw.MemoryImage(bytes), fit: pw.BoxFit.fill),
+        build: (_) {
+          final image = pw.Image(pw.MemoryImage(bytes), fit: pw.BoxFit.fill);
+          if (p.quarterTurns == 0) return image;
+          // PDF space is y-up, so a negative angle turns clockwise.
+          return pw.Transform.rotateBox(
+            angle: -p.quarterTurns * math.pi / 2,
+            unconstrained: true,
+            child: pw.SizedBox(width: w, height: h, child: image),
+          );
+        },
       ),
     );
   }
