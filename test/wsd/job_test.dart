@@ -345,6 +345,51 @@ void main() {
       expect(tmp.listSync(), hasLength(1));
     });
 
+    test(
+      'progress: one 0 call, then increasing counts to the body size',
+      () async {
+        fake.chunkSize = 1000;
+        final calls = <int>[];
+        final c = make();
+        final page = await c.scanPage(
+          settings,
+          jobName: 'job-1',
+          tempDir: tmp,
+          onProgress: calls.add,
+        );
+        c.close();
+        expect(page, isNotNull);
+        expect(calls.first, 0);
+        expect(calls.where((n) => n == 0), hasLength(1));
+        expect(calls.length, greaterThan(2));
+        for (var i = 1; i < calls.length; i++) {
+          expect(calls[i], greaterThan(calls[i - 1]));
+        }
+        expect(calls.last, greaterThan(fake.jpeg.length));
+        expect(calls.last, lessThan(fake.jpeg.length + 2000));
+      },
+    );
+
+    test('progress: busy retries do not trigger the 0 call early', () async {
+      fake.createFaultSubcode = 'ServerErrorNotAcceptingJobs';
+      fake.createFaultCount = 1;
+      final calls = <int>[];
+      final c = make();
+      await c.scanPage(
+        settings,
+        jobName: 'job-1',
+        tempDir: tmp,
+        onProgress: (n) {
+          calls.add(n);
+          if (calls.length == 1) {
+            expect(fake.requestsFor('CreateScanJob'), hasLength(2));
+          }
+        },
+      );
+      c.close();
+      expect(calls.first, 0);
+    });
+
     test('slow delivery within the inactivity timeout succeeds', () async {
       fake.chunkSize = 2000;
       fake.chunkDelay = const Duration(milliseconds: 20);

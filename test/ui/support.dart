@@ -136,11 +136,13 @@ class GatedClient extends WsdClient {
     ScanSettings settings, {
     required String jobName,
     required Directory tempDir,
+    void Function(int receivedBytes)? onProgress,
   }) async {
     final page = await super.scanPage(
       settings,
       jobName: jobName,
       tempDir: tempDir,
+      onProgress: onProgress,
     );
     returned.complete();
     await gate;
@@ -211,8 +213,14 @@ class CountingClient extends WsdClient {
     ScanSettings settings, {
     required String jobName,
     required Directory tempDir,
+    void Function(int receivedBytes)? onProgress,
   }) {
     scans++;
-    return super.scanPage(settings, jobName: jobName, tempDir: tempDir);
+    return super.scanPage(
+      settings,
+      jobName: jobName,
+      tempDir: tempDir,
+      onProgress: onProgress,
+    );
   }
 }

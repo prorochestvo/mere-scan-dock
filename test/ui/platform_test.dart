@@ -54,13 +54,19 @@ class FlakyClient extends WsdClient {
     ScanSettings settings, {
     required String jobName,
     required Directory tempDir,
+    void Function(int receivedBytes)? onProgress,
   }) async {
     if (failures > 0) {
       failures--;
       final failure = ScanTransportFailure(error);
       throw asUnknownJob ? UnknownJobOutcome(failure) : failure;
     }
-    return super.scanPage(settings, jobName: jobName, tempDir: tempDir);
+    return super.scanPage(
+      settings,
+      jobName: jobName,
+      tempDir: tempDir,
+      onProgress: onProgress,
+    );
   }
 }
 

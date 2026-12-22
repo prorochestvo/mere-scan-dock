@@ -217,10 +217,18 @@ class FakeScanner {
     return xml;
   }
 
-  String get _createResponse => createResponse.replaceFirst(
-    '<sca:Format>jfif</sca:Format>',
-    '<sca:Format>$imageFormat</sca:Format>',
-  );
+  String get _createResponse {
+    // A BMP row is padded to 4 bytes: 850 gray pixels take 852 bytes.
+    final stride = imageFormat == 'jfif'
+        ? (colorMode == 'RGB24' ? 2550 : 850)
+        : (colorMode == 'RGB24' ? 2552 : 852);
+    return createResponse
+        .replaceFirst(
+          '<sca:Format>jfif</sca:Format>',
+          '<sca:Format>$imageFormat</sca:Format>',
+        )
+        .replaceFirst('<sca:BytesPerLine>850<', '<sca:BytesPerLine>$stride<');
+  }
 
   Uint8List _mtom(Uint8List image) {
     const boundary = 'uuid:00000000-0000-4000-8000-000000000001';
@@ -332,6 +340,9 @@ String fault(String subcode) =>
 
 const capabilities = '''
 <sca:GetScannerElementsResponse><sca:ScannerElements>
+<sca:ElementData Name="sca:ScannerDescription" Valid="true">
+<sca:ScannerDescription><sca:ScannerName>Fake Scanner</sca:ScannerName></sca:ScannerDescription>
+</sca:ElementData>
 <sca:ElementData Name="sca:ScannerConfiguration" Valid="true">
 <sca:ScannerConfiguration>
 <sca:DeviceSettings><sca:BrightnessSupported>true</sca:BrightnessSupported><sca:ContrastSupported>true</sca:ContrastSupported><sca:FormatsSupported>

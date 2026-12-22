@@ -156,6 +156,57 @@ void main() {
     expect(s.resolution, 150);
   });
 
+  test('capabilities carry the trimmed scanner name, or null', () {
+    final caps = ScannerCapabilities.parse(parseBody(envelope(capabilities)));
+    expect(caps.name, 'Fake Scanner');
+    final padded = capabilities.replaceFirst(
+      '>Fake Scanner<',
+      '>\n  Fake Scanner  \n<',
+    );
+    expect(
+      ScannerCapabilities.parse(parseBody(envelope(padded))).name,
+      'Fake Scanner',
+    );
+    final empty = capabilities.replaceFirst('>Fake Scanner<', '>  <');
+    expect(ScannerCapabilities.parse(parseBody(envelope(empty))).name, isNull);
+    final absent = capabilities.replaceFirst(
+      RegExp(r'<sca:ScannerName>.*</sca:ScannerName>'),
+      '',
+    );
+    expect(ScannerCapabilities.parse(parseBody(envelope(absent))).name, isNull);
+  });
+
+  test('expectedImageBytes is bytesPerLine x numberOfLines when positive', () {
+    const base = ScanJob(jobId: '1', jobToken: 't');
+    expect(base.expectedImageBytes, isNull);
+    expect(
+      const ScanJob(
+        jobId: '1',
+        jobToken: 't',
+        bytesPerLine: 10,
+        numberOfLines: 20,
+      ).expectedImageBytes,
+      200,
+    );
+    expect(
+      const ScanJob(
+        jobId: '1',
+        jobToken: 't',
+        bytesPerLine: 10,
+      ).expectedImageBytes,
+      isNull,
+    );
+    expect(
+      const ScanJob(
+        jobId: '1',
+        jobToken: 't',
+        bytesPerLine: 0,
+        numberOfLines: 20,
+      ).expectedImageBytes,
+      isNull,
+    );
+  });
+
   test('SOAP fault maps to WsdFault with subcode', () {
     expect(
       () => parseBody(envelope(fault('ServerErrorNotAcceptingJobs'))),

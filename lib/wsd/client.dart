@@ -386,10 +386,14 @@ class WsdClient {
   ///
   /// Returns null when the scanner reports `ClientErrorNoImagesAvailable`
   /// (normal completion without an image). Only one page job can be active.
+  ///
+  /// [onProgress] gets 0 once after the job is created, then the cumulative
+  /// count of `RetrieveImage` body bytes read, once per received chunk.
   Future<ScannedPage?> scanPage(
     ScanSettings settings, {
     required String jobName,
     required Directory tempDir,
+    void Function(int receivedBytes)? onProgress,
   }) async {
     if (_pageActive) throw StateError('a page job is already active');
     _pageActive = true;
@@ -403,12 +407,14 @@ class WsdClient {
         await (_cancelling ??= _sendCancelJob(job.jobId, timeouts.cancel));
         throw const ScanCancelled();
       }
+      onProgress?.call(0);
       try {
         return await retrieveImage(
           job,
           settings,
           documentName: jobName,
           tempDir: tempDir,
+          onProgress: onProgress,
         );
       } on Exception catch (e) {
         // A failed transfer leaves the job active on the scanner, and the
@@ -483,11 +489,13 @@ class WsdClient {
   ///
   /// Returns null for `ClientErrorNoImagesAvailable`. The caller owns and
   /// deletes the file of the returned page. A failed transfer leaves no file.
+  /// [onProgress] gets the cumulative count of body bytes, once per chunk.
   Future<ScannedPage?> retrieveImage(
     ScanJob job,
     ScanSettings settings, {
     required String documentName,
     required Directory tempDir,
+    void Function(int receivedBytes)? onProgress,
   }) async {
     final started = DateTime.now();
     try {
@@ -527,7 +535,15 @@ class WsdClient {
                   : 'RetrieveImage returned HTTP ${res.statusCode}',
             );
           }
-          final mtom = await readMtom(stream, type, tempDir: tempDir);
+          var received = 0;
+          final counted = onProgress == null
+              ? stream
+              : stream.map((chunk) {
+                  received += chunk.length;
+                  onProgress(received);
+                  return chunk;
+                });
+          final mtom = await readMtom(counted, type, tempDir: tempDir);
           try {
             for (final p in mtom.files) {
               _emit('mime part', '${p.headers}\nfile=${p.file.lengthSync()}');

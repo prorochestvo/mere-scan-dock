@@ -15,6 +15,7 @@ class ScannerCapabilities {
     required this.maxHeight,
     this.brightnessSupported = false,
     this.contrastSupported = false,
+    this.name,
   });
 
   /// Advertised `FormatValue` entries, in device order.
@@ -31,6 +32,9 @@ class ScannerCapabilities {
   final int maxHeight;
   final bool brightnessSupported;
   final bool contrastSupported;
+
+  /// Trimmed `ScannerDescription/ScannerName`, or null when absent or empty.
+  final String? name;
 
   /// Formats in order of preference.
   static const preferredFormats = [
@@ -76,7 +80,12 @@ class ScannerCapabilities {
     if (maxW == null || maxH == null || maxW <= 0 || maxH <= 0) {
       throw WsdProtocolException('PlatenMaximumSize is missing or invalid');
     }
+    final name = scaText(
+      scaFind(response, 'ScannerDescription'),
+      'ScannerName',
+    );
     return ScannerCapabilities(
+      name: name == null || name.isEmpty ? null : name,
       formats: formats,
       colorModes: colors,
       resolutions: both,
@@ -194,6 +203,14 @@ class ScanJob {
   final int? pixelsPerLine;
   final int? numberOfLines;
   final int? bytesPerLine;
+
+  /// Expected size of the image body, from `bytesPerLine` and `numberOfLines`.
+  int? get expectedImageBytes {
+    final bytes = bytesPerLine;
+    final lines = numberOfLines;
+    if (bytes == null || lines == null || bytes <= 0 || lines <= 0) return null;
+    return bytes * lines;
+  }
 
   factory ScanJob.parse(XmlElement response) {
     final id = scaText(response, 'JobId');
