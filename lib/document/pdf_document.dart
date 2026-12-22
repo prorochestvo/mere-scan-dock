@@ -101,20 +101,7 @@ ProcessedPage _process(
       isJpeg: true,
     );
   }
-  final data = _normalize(bytes, page);
-  final decoder = img.findDecoderForData(data);
-  if (decoder == null) {
-    throw ImageDecodeException('unknown image payload');
-  }
-  final info = decoder.startDecode(data);
-  if (info == null) {
-    throw ImageDecodeException('invalid image payload');
-  }
-  _guard(info.width, info.height);
-  var image = decoder.decode(data);
-  if (image == null) {
-    throw ImageDecodeException('invalid image payload');
-  }
+  var image = _decode(bytes, page);
   if (!tonal.isNeutral) {
     image = _applyTone(image, tonal);
   }
@@ -131,7 +118,10 @@ ProcessedPage _process(
 }
 
 /// Contrast pivots on mid-grey; brightness shifts by a fraction of full scale.
-img.Image _applyTone(img.Image image, TonalAdjustment tonal) {
+img.Image _applyTone(img.Image source, TonalAdjustment tonal) {
+  final image = source.format == img.Format.uint8 && !source.hasPalette
+      ? source
+      : source.convert(format: img.Format.uint8, numChannels: 3);
   final table = List<int>.generate(256, (v) {
     final x = (v - 128) * tonal.contrast + 128 + tonal.brightness * 255;
     return x.round().clamp(0, 255);
@@ -145,63 +135,107 @@ img.Image _applyTone(img.Image image, TonalAdjustment tonal) {
   return image;
 }
 
-Uint8List _normalize(Uint8List b, ScannedPage p) {
-  if (b.length >= 2 && b[0] == 0x49 && b[1] == 0x49 ||
-      b.length >= 2 && b[0] == 0x4d && b[1] == 0x4d) {
-    return b;
+bool _starts(Uint8List b, List<int> sig) {
+  if (b.length < sig.length) return false;
+  for (var i = 0; i < sig.length; i++) {
+    if (b[i] != sig[i]) return false;
   }
-  if (b.length >= 2 && b[0] == 0x42 && b[1] == 0x4d) return b;
-  if (b.length >= 4 &&
-      b[0] == 0x89 &&
-      b[1] == 0x50 &&
-      b[2] == 0x4e &&
-      b[3] == 0x47) {
-    return b;
+  return true;
+}
+
+/// Decodes an encoded payload after a header check of its dimensions.
+img.Image _decodeEncoded(Uint8List data, img.Decoder decoder) {
+  final info = decoder.startDecode(data);
+  if (info == null) {
+    throw ImageDecodeException('invalid image payload');
   }
-  if (b.length >= 3 && b[0] == 255 && b[1] == 216 && b[2] == 255) return b;
-  if (b.length >= 40) {
-    final h = ByteData.sublistView(b).getUint32(0, Endian.little);
-    if ([40, 108, 124].contains(h)) {
-      final bits = ByteData.sublistView(b).getUint16(14, Endian.little);
-      final palette = bits <= 8 ? (1 << bits) * 4 : 0;
-      final head = ByteData(14)
-        ..setUint16(0, 0x4d42, Endian.little)
-        ..setUint32(2, b.length + 14, Endian.little)
-        ..setUint32(10, 14 + h + palette, Endian.little);
-      return Uint8List.fromList([...head.buffer.asUint8List(), ...b]);
-    }
+  _guard(info.width, info.height);
+  final image = decoder.decode(data);
+  if (image == null) {
+    throw ImageDecodeException('invalid image payload');
   }
+  return image;
+}
+
+/// Sniffs the payload by its magic bytes; the advertised format is ignored.
+img.Image _decode(Uint8List b, ScannedPage p) {
+  if (_starts(b, const [0xff, 0xd8, 0xff])) {
+    return _decodeEncoded(b, img.JpegDecoder());
+  }
+  if (_starts(b, const [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+    return _decodeEncoded(b, img.PngDecoder());
+  }
+  if (_starts(b, const [0x49, 0x49, 0x2a, 0x00]) ||
+      _starts(b, const [0x4d, 0x4d, 0x00, 0x2a])) {
+    return _decodeEncoded(b, img.TiffDecoder());
+  }
+  if (_starts(b, const [0x42, 0x4d]) && b.length >= 54) {
+    return _decodeEncoded(b, img.BmpDecoder());
+  }
+  final dib = _dibAsBmp(b);
+  if (dib != null) return _decodeEncoded(dib, img.BmpDecoder());
+  return _decodeRaw(b, p);
+}
+
+/// Adds a BMP file header to a bare DIB, or returns null if [b] is not one.
+Uint8List? _dibAsBmp(Uint8List b) {
+  if (b.length < 40) return null;
+  final d = ByteData.sublistView(b);
+  final h = d.getUint32(0, Endian.little);
+  if (h != 40 && h != 108 && h != 124) return null;
+  final planes = d.getUint16(12, Endian.little);
+  final bits = d.getUint16(14, Endian.little);
+  final compression = d.getUint32(16, Endian.little);
+  final clrUsed = d.getUint32(32, Endian.little);
+  if (planes != 1 || ![1, 4, 8, 16, 24, 32].contains(bits)) return null;
+  final entries = clrUsed != 0 ? clrUsed : (bits <= 8 ? 1 << bits : 0);
+  // BI_BITFIELDS (3) with a 40-byte header keeps three masks after it.
+  final masks = h == 40 && compression == 3 ? 12 : 0;
+  final offset = 14 + h + masks + entries * 4;
+  if (offset - 14 > b.length) {
+    throw ImageDecodeException('DIB header points past the payload');
+  }
+  final head = ByteData(14)
+    ..setUint16(0, 0x4d42, Endian.little)
+    ..setUint32(2, b.length + 14, Endian.little)
+    ..setUint32(10, offset, Endian.little);
+  return Uint8List.fromList([...head.buffer.asUint8List(), ...b]);
+}
+
+/// Reads raw rows by stride. Checks dimensions before any allocation.
+img.Image _decodeRaw(Uint8List b, ScannedPage p) {
   final w = p.job.pixelsPerLine,
       h = p.job.numberOfLines,
       stride = p.job.bytesPerLine;
-  if (w != null && h != null && stride != null && b.length >= stride * h) {
-    final c = p.settings.colorMode == 'Grayscale8'
-        ? 1
-        : p.settings.colorMode == 'RGB24'
-        ? 3
-        : 0;
-    if (c == 0) {
-      throw ImageDecodeException(
-        'unsupported raw color mode ${p.settings.colorMode}',
-      );
-    }
-    if (stride < w * c) {
-      throw ImageDecodeException('raw stride is shorter than a row');
-    }
-    final out = img.Image(width: w, height: h, numChannels: c);
-    for (var y = 0; y < h; y++) {
-      for (var x = 0; x < w; x++) {
-        final i = y * stride + x * c;
-        if (c == 1) {
-          out.setPixelRgb(x, y, b[i], b[i], b[i]);
-        } else {
-          out.setPixelRgb(x, y, b[i], b[i + 1], b[i + 2]);
-        }
+  if (w == null || h == null || stride == null || w <= 0 || h <= 0) {
+    throw ImageDecodeException('unknown payload without raw dimensions');
+  }
+  _guard(w, h);
+  final c = switch (p.settings.colorMode) {
+    'Grayscale8' => 1,
+    'RGB24' => 3,
+    _ => throw ImageDecodeException(
+      'unsupported raw color mode ${p.settings.colorMode}',
+    ),
+  };
+  if (stride < w * c) {
+    throw ImageDecodeException('raw stride is shorter than a row');
+  }
+  if (b.length < stride * h) {
+    throw ImageDecodeException('raw payload is truncated');
+  }
+  final out = img.Image(width: w, height: h, numChannels: c);
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final i = y * stride + x * c;
+      if (c == 1) {
+        out.setPixelR(x, y, b[i]);
+      } else {
+        out.setPixelRgb(x, y, b[i], b[i + 1], b[i + 2]);
       }
     }
-    return Uint8List.fromList(img.encodePng(out));
   }
-  throw ImageDecodeException('unknown or truncated payload');
+  return out;
 }
 
 void _guard(int w, int h) {

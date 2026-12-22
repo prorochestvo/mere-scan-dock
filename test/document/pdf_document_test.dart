@@ -10,6 +10,7 @@ ScannedPage _page(
   List<int> bytes, {
   int dpiX = 100,
   int dpiY = 100,
+  int resolution = 150,
   String format = 'png',
   String colorMode = 'Grayscale8',
   int? width,
@@ -28,7 +29,7 @@ ScannedPage _page(
   settings: ScanSettings(
     format: format,
     colorMode: colorMode,
-    resolution: 150,
+    resolution: resolution,
     width: 8500,
     height: 11000,
   ),
@@ -45,14 +46,28 @@ img.Image _gradient(int w, int h) {
   return image;
 }
 
-List<double> _mediaBoxSizes(Uint8List pdf) => [
-  for (final m in RegExp(
-    r'/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)\s*\]',
-  ).allMatches(String.fromCharCodes(pdf))) ...[
-    double.parse(m[1]!),
-    double.parse(m[2]!),
-  ],
-];
+/// Page sizes in display order: follows `/Kids` of the page tree.
+List<double> _mediaBoxSizes(Uint8List pdf) {
+  final text = String.fromCharCodes(pdf);
+  final kids = RegExp(
+    r'/Type\s*/Pages.*?/Kids\s*\[([^\]]*)\]',
+    dotAll: true,
+  ).firstMatch(text)!;
+  final refs = RegExp(r'(\d+) 0 R').allMatches(kids[1]!).map((m) => m[1]!);
+  return [
+    for (final id in refs)
+      ...() {
+        final obj = RegExp(
+          '(?:^|\\s)$id 0 obj(.*?)endobj',
+          dotAll: true,
+        ).firstMatch(text)!;
+        final m = RegExp(
+          r'/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)\s*\]',
+        ).firstMatch(obj[1]!)!;
+        return [double.parse(m[1]!), double.parse(m[2]!)];
+      }(),
+  ];
+}
 
 double _mean(img.Image image) {
   var sum = 0.0;
@@ -66,13 +81,28 @@ double _mean(img.Image image) {
 Uint8List _dib(img.Image image) =>
     Uint8List.fromList(img.encodeBmp(image).sublist(14));
 
+/// A PNG whose IHDR claims [w] x [h], with a valid IHDR checksum, so that
+/// only the pixel limit can reject it.
 Uint8List _pngHeader(int w, int h) {
   final real = img.encodePng(img.Image(width: 2, height: 2));
   final out = Uint8List.fromList(real);
-  ByteData.sublistView(out)
+  final d = ByteData.sublistView(out)
     ..setUint32(16, w)
     ..setUint32(20, h);
+  // The IHDR CRC covers the chunk type and data: bytes 12..28.
+  d.setUint32(29, _crc32(out.sublist(12, 29)));
   return out;
+}
+
+int _crc32(List<int> data) {
+  var c = 0xffffffff;
+  for (final b in data) {
+    c ^= b;
+    for (var k = 0; k < 8; k++) {
+      c = (c & 1) != 0 ? 0xedb88320 ^ (c >> 1) : c >> 1;
+    }
+  }
+  return c ^ 0xffffffff;
 }
 
 void main() {
@@ -176,11 +206,13 @@ void main() {
         lines: 3,
         stride: 12,
       ),
-      'zero dpiX': _page(png, dpiX: 0),
-      'negative dpiX': _page(png, dpiX: -100),
-      'zero dpiY': _page(png, dpiY: 0),
-      'negative dpiY': _page(png, dpiY: -100),
-      'over 100 megapixels': _page(_pngHeader(20000, 20000)),
+      'zero requested DPI': _page(png, dpiX: 0, dpiY: 0, resolution: 0),
+      'negative requested DPI': _page(
+        png,
+        dpiX: -1,
+        dpiY: -1,
+        resolution: -100,
+      ),
     };
     for (final entry in cases.entries) {
       test(entry.key, () {
@@ -190,6 +222,55 @@ void main() {
         );
       });
     }
+  });
+
+  test('the pixel limit rejects a well-formed oversized PNG', () {
+    expect(
+      processPage(_page(_pngHeader(20000, 20000)), directory: dir, index: 0),
+      throwsA(
+        isA<ImageDecodeException>().having(
+          (e) => e.message,
+          'message',
+          contains('megapixels'),
+        ),
+      ),
+    );
+  });
+
+  test('a nonpositive final DPI falls back to the requested DPI', () {
+    final zero = _page(const [0], dpiX: 0, dpiY: 0);
+    final negative = _page(const [0], dpiX: -100, dpiY: 200);
+    expect([zero.dpiX, zero.dpiY], [150, 150]);
+    expect([negative.dpiX, negative.dpiY], [150, 200]);
+  });
+
+  test(
+    'raw gray that starts like a TIFF byte order uses the raw path',
+    () async {
+      final raw = Uint8List(12 * 3)..fillRange(0, 36, 0x49);
+      final out = await process(_page(raw, width: 10, lines: 3, stride: 12));
+      expect([out.width, out.height], [10, 3]);
+    },
+  );
+
+  test('a bare DIB with a short palette keeps its pixel offset', () async {
+    // An 8-bit DIB with a 2-entry palette, written by hand.
+    final w = 4, h = 2, stride = 4;
+    final d = ByteData(40 + 2 * 4 + stride * h)
+      ..setUint32(0, 40, Endian.little)
+      ..setInt32(4, w, Endian.little)
+      ..setInt32(8, h, Endian.little)
+      ..setUint16(12, 1, Endian.little)
+      ..setUint16(14, 8, Endian.little)
+      ..setUint32(20, stride * h, Endian.little)
+      ..setUint32(32, 2, Endian.little)
+      // Palette: index 0 black, index 1 white (B, G, R, 0).
+      ..setUint32(44, 0x00ffffff, Endian.little);
+    final pixels = d.buffer.asUint8List(48);
+    pixels.fillRange(0, stride * h, 1);
+    final out = await process(_page(d.buffer.asUint8List()));
+    expect([out.width, out.height], [4, 2]);
+    expect(_mean(out), greaterThan(250));
   });
 
   group('tonal controls', () {
@@ -274,6 +355,20 @@ void main() {
       final stronger = await separation(1.5);
       expect(neutral, closeTo(80, 8));
       expect(stronger, greaterThan(neutral + 20));
+    });
+
+    test('a 16-bit PNG accepts a tonal adjustment', () async {
+      final wide = img.Image(width: 8, height: 8, format: img.Format.uint16);
+      for (final p in wide) {
+        p.setRgb(40000, 40000, 40000);
+      }
+      final out = await processPage(
+        _page(img.encodePng(wide)),
+        directory: dir,
+        index: 0,
+        tonal: const TonalAdjustment(contrast: 1.5),
+      );
+      expect(out.isJpeg, isFalse);
     });
 
     test('out-of-range values are rejected', () {

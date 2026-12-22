@@ -26,6 +26,9 @@ class FakeScanner {
 
   CreateMode createMode = CreateMode.ok;
 
+  /// Returns a SOAP fault over HTTP 200 for GetScannerElements when set.
+  String? elementsFaultSubcode;
+
   /// Returns a SOAP fault for RetrieveImage when set.
   String? retrieveFaultSubcode;
 
@@ -46,6 +49,13 @@ class FakeScanner {
   /// Replaces the xop:Include href (the default points to the image).
   String? includeHref;
   bool malformedRoot = false;
+
+  /// Text before the first delimiter and after the closing delimiter.
+  String preamble = '';
+  String epilogue = '';
+
+  /// Length of the RetrieveImage body.
+  int get mtomLength => _mtom().length;
 
   /// Bytes of XML comment appended to the capabilities response.
   int capabilitiesPadding = 0;
@@ -70,7 +80,10 @@ class FakeScanner {
     requests.add(body);
     final res = req.response;
     try {
-      if (body.contains('GetScannerElementsRequest')) {
+      if (body.contains('GetScannerElementsRequest') &&
+          elementsFaultSubcode != null) {
+        _soap(res, fault(elementsFaultSubcode!));
+      } else if (body.contains('GetScannerElementsRequest')) {
         _soap(
           res,
           body.contains('sca:ScannerConfiguration')
@@ -132,6 +145,7 @@ class FakeScanner {
             ),
           );
     return (BytesBuilder()
+          ..add(ascii.encode(preamble))
           ..add(
             ascii.encode(
               '--$boundary\r\n'
@@ -149,7 +163,7 @@ class FakeScanner {
             ),
           )
           ..add(jpeg)
-          ..add(ascii.encode('\r\n--$boundary--\r\n')))
+          ..add(ascii.encode('\r\n--$boundary--\r\n$epilogue')))
         .takeBytes();
   }
 

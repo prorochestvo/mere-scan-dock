@@ -92,6 +92,8 @@ class WsdClient {
   bool _pageActive = false;
   bool _cancelRequested = false;
   String? _activeJobId;
+  Completer<void> _cancelSignal = Completer<void>();
+  Future<void>? _cancelling;
   Completer<void>? _inflight;
 
   void close() => _client.close();
@@ -101,31 +103,41 @@ class WsdClient {
       final cut = detail.length - maxTraceDetail;
       detail = '${detail.substring(0, maxTraceDetail)}... [truncated $cut]';
     }
-    _trace(event, detail);
+    try {
+      _trace(event, detail);
+    } on Object {
+      // A trace failure must not change the result of a scan.
+    }
   }
 
   Future<ScannerCapabilities> getScannerElements() async {
-    final res = await _call(
-      ScanAction.getScannerElements,
-      (b) => _requestElements(b, const [
-        'sca:ScannerDescription',
-        'sca:ScannerConfiguration',
-        'sca:ScannerStatus',
-        'sca:DefaultScanTicket',
-      ]),
-      timeouts.shortOperation,
-    ).mapFaults();
-    return ScannerCapabilities.parse(parseBody(res.text, httpStatus: res.code));
+    return _mapFaults(() async {
+      final res = await _call(
+        ScanAction.getScannerElements,
+        (b) => _requestElements(b, const [
+          'sca:ScannerDescription',
+          'sca:ScannerConfiguration',
+          'sca:ScannerStatus',
+          'sca:DefaultScanTicket',
+        ]),
+        timeouts.shortOperation,
+      );
+      return ScannerCapabilities.parse(
+        parseBody(res.text, httpStatus: res.code),
+      );
+    });
   }
 
   /// Reads `ScannerStatus` only.
   Future<ScannerStatus> getScannerStatus() async {
-    final res = await _call(
-      ScanAction.getScannerElements,
-      (b) => _requestElements(b, const ['sca:ScannerStatus']),
-      timeouts.shortOperation,
-    ).mapFaults();
-    return ScannerStatus.parse(parseBody(res.text, httpStatus: res.code));
+    return _mapFaults(() async {
+      final res = await _call(
+        ScanAction.getScannerElements,
+        (b) => _requestElements(b, const ['sca:ScannerStatus']),
+        timeouts.shortOperation,
+      );
+      return ScannerStatus.parse(parseBody(res.text, httpStatus: res.code));
+    });
   }
 
   static void _requestElements(XmlBuilder b, List<String> names) {
@@ -176,11 +188,17 @@ class WsdClient {
         try {
           status = await getScannerStatus();
           _emit('scanner status', status.toString());
+        } on ScanCancelled {
+          rethrow;
         } on Exception catch (e) {
           _emit('error scanner status', e.toString());
         }
+        if (_cancelRequested) throw const ScanCancelled();
         if (attempt >= busyRetryDelays.length) throw ScannerBusy(status);
-        await Future<void>.delayed(busyRetryDelays[attempt++]);
+        await Future.any([
+          Future<void>.delayed(busyRetryDelays[attempt++]),
+          _cancelSignal.future,
+        ]);
         if (_cancelRequested) throw const ScanCancelled();
       } on ScanCancelled {
         rethrow;
@@ -293,20 +311,35 @@ class WsdClient {
     if (_pageActive) throw StateError('a page job is already active');
     _pageActive = true;
     _cancelRequested = false;
+    _cancelSignal = Completer<void>();
+    _cancelling = null;
     _activeJobId = null;
     try {
       final job = await createScanJob(settings, jobName: jobName);
       if (_cancelRequested) {
-        await _sendCancelJob(job.jobId);
+        await (_cancelling ?? _sendCancelJob(job.jobId));
         throw const ScanCancelled();
       }
-      return await retrieveImage(
-        job,
-        settings,
-        documentName: jobName,
-        tempDir: tempDir,
-      );
+      try {
+        return await retrieveImage(
+          job,
+          settings,
+          documentName: jobName,
+          tempDir: tempDir,
+        );
+      } on Exception catch (e) {
+        // A failed transfer leaves the job active on the scanner, and the
+        // next job would get ServerErrorNotAcceptingJobs. Cancel it.
+        if (e is! ScanCancelled && e is! JobNotFound) {
+          await _sendCancelJob(job.jobId);
+        }
+        rethrow;
+      }
     } finally {
+      // Keep the guard until a cancellation in flight has finished.
+      final pending = _cancelling;
+      if (pending != null) await pending;
+      _cancelling = null;
       _pageActive = false;
       _cancelRequested = false;
       _activeJobId = null;
@@ -320,9 +353,10 @@ class WsdClient {
     final inflight = _inflight;
     if (!_pageActive && inflight == null) return;
     _cancelRequested = true;
+    if (!_cancelSignal.isCompleted) _cancelSignal.complete();
     if (inflight != null && !inflight.isCompleted) inflight.complete();
     final id = _activeJobId;
-    if (id != null) await _sendCancelJob(id);
+    if (id != null) await (_cancelling ??= _sendCancelJob(id));
   }
 
   Future<void> _sendCancelJob(String jobId) async {
@@ -342,11 +376,14 @@ class WsdClient {
           http.AbortableRequest('POST', endpoint, abortTrigger: abort.future)
             ..headers['Content-Type'] = 'application/soap+xml; charset=utf-8'
             ..bodyBytes = utf8.encode(envelope);
-      final res = await _client.send(req).timeout(timeouts.cancel);
-      final bytes = await _readLimited(res.stream).timeout(timeouts.cancel);
+      // One deadline covers the headers and the body.
+      final (code, bytes) = await () async {
+        final res = await _client.send(req);
+        return (res.statusCode, await _readLimited(res.stream));
+      }().timeout(timeouts.cancel);
       _emit(
         'response CancelJob',
-        'status=${res.statusCode}\n${utf8.decode(bytes, allowMalformed: true)}',
+        'status=$code\n${utf8.decode(bytes, allowMalformed: true)}',
       );
     } on Exception catch (e) {
       _emit('error CancelJob', e.toString());
@@ -520,13 +557,20 @@ class WsdClient {
             timeouts.firstByte,
             onTimeout: () => throw TimeoutException('first byte'),
           );
-      final stream = res.stream.timeout(
-        timeouts.inactivity,
-        onTimeout: (sink) {
-          sink.addError(TimeoutException('inactivity'));
-          sink.close();
-        },
-      );
+      // The deadline also fails the stream, in case the transport ignores
+      // the abort signal.
+      final stream = res.stream
+          .map((chunk) {
+            if (deadlineHit) throw TimeoutException('overall');
+            return chunk;
+          })
+          .timeout(
+            timeouts.inactivity,
+            onTimeout: (sink) {
+              sink.addError(TimeoutException('inactivity'));
+              sink.close();
+            },
+          );
       return await handle(res, stream);
     } on Exception catch (e) {
       if (!abort.isCompleted) abort.complete();
@@ -563,14 +607,12 @@ class WsdClient {
       b.take(n).map((x) => x.toRadixString(16).padLeft(2, '0')).join(' ');
 }
 
-extension on Future<_Response> {
-  /// Maps a SOAP fault to a typed failure.
-  Future<_Response> mapFaults() async {
-    try {
-      return await this;
-    } on WsdFault catch (f) {
-      throw failureFromFault(f);
-    }
+/// Maps a SOAP fault, from the HTTP call or the body, to a typed failure.
+Future<T> _mapFaults<T>(Future<T> Function() run) async {
+  try {
+    return await run();
+  } on WsdFault catch (f) {
+    throw failureFromFault(f);
   }
 }
 

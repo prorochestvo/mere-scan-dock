@@ -56,18 +56,19 @@ class _ScanScreenState extends State<ScanScreen> {
     try {
       final t = trace = await DebugTrace.open();
       client = WsdClient(scannerEndpoint(input), trace: t.call);
-      final page = await scanOnePage(
-        client,
-        tempDir: await getTemporaryDirectory(),
-      );
       final dir = await Directory.systemTemp.createTemp('scan');
+      ScannedPage? page;
       final Uint8List pdf;
       try {
+        page = await scanOnePage(
+          client,
+          tempDir: await getTemporaryDirectory(),
+        );
         final processed = await processPage(page, directory: dir, index: 0);
         pdf = await buildPdf([processed]);
       } finally {
-        page.file?.deleteSync();
-        dir.deleteSync(recursive: true);
+        _deleteQuietly(page?.file);
+        _deleteQuietly(dir);
       }
       setState(() {
         _pdf = pdf;
@@ -140,5 +141,15 @@ class _ScanScreenState extends State<ScanScreen> {
         ),
       ),
     );
+  }
+}
+
+/// Deletes a temporary file or directory; a failure must not hide the
+/// result of the scan.
+void _deleteQuietly(FileSystemEntity? entity) {
+  try {
+    entity?.deleteSync(recursive: true);
+  } on FileSystemException {
+    // Ignore: the operating system clears temporary storage.
   }
 }

@@ -257,6 +257,34 @@ void main() {
     });
   });
 
+  test('a cancel during the busy backoff ends the wait at once', () async {
+    fake.createFaultSubcode = 'ServerErrorNotAcceptingJobs';
+    final c = make(busy: const [Duration(seconds: 5)]);
+    final done = scan(c);
+    // Wait for the status probe, then for the client to enter the backoff.
+    while (fake.requests.where((r) => r.contains('ScannerStatus')).isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final watch = Stopwatch()..start();
+    final cancelled = expectLater(done, throwsA(isA<ScanCancelled>()));
+    await c.cancel();
+    await cancelled;
+    c.close();
+    expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+    expect(fake.requestsFor('CreateScanJob'), hasLength(1));
+  });
+
+  test('a fault over HTTP 200 for GetScannerElements is typed', () async {
+    fake.elementsFaultSubcode = 'ServerErrorTemporaryError';
+    final c = make();
+    await expectLater(
+      c.getScannerElements(),
+      throwsA(isA<ScannerTemporaryError>()),
+    );
+    c.close();
+  });
+
   test('NoImagesAvailable is a normal completion', () async {
     fake.retrieveFaultSubcode = 'ClientErrorNoImagesAvailable';
     final c = make();
@@ -318,10 +346,63 @@ void main() {
       expect(page!.bytes, fake.jpeg);
     });
 
-    test('a stalled transfer times out and leaves no file', () async {
+    test('a stalled transfer times out, cancels the job, and leaves no '
+        'file', () async {
       fake.stallAt = 3000;
       final c = make(timeouts: _fast);
       await expectLater(scan(c), throwsA(isA<ScanTimeout>()));
+      c.close();
+      expect(tmp.listSync(), isEmpty);
+      expect(fake.requestsFor('CancelJob'), hasLength(1));
+    });
+
+    test('an active transfer past the overall limit times out', () async {
+      fake
+        ..chunkSize = 64
+        ..chunkDelay = const Duration(milliseconds: 20);
+      final c = make(
+        timeouts: const WsdTimeouts(
+          inactivity: Duration(seconds: 10),
+          transfer: Duration(milliseconds: 300),
+        ),
+      );
+      await expectLater(
+        scan(c),
+        throwsA(
+          isA<ScanTimeout>().having(
+            (t) => t.which,
+            'which',
+            'the overall time limit',
+          ),
+        ),
+      );
+      c.close();
+      expect(tmp.listSync(), isEmpty);
+    });
+
+    test('a preamble that mentions the boundary is skipped', () async {
+      fake.preamble =
+          'see --uuid:00000000-0000-4000-8000-000000000001 below\r\n';
+      final c = make();
+      final page = await scan(c);
+      c.close();
+      expect(page!.bytes, fake.jpeg);
+    });
+
+    test('a stall after the closing delimiter keeps the image', () async {
+      fake
+        ..epilogue = 'epilogue'
+        ..stallAt = fake.mtomLength;
+      final c = make(timeouts: _fast);
+      final page = await scan(c);
+      c.close();
+      expect(page!.bytes, fake.jpeg);
+    });
+
+    test('a malformed cid escape is a protocol error', () async {
+      fake.includeHref = 'cid:image%4';
+      final c = make();
+      await expectLater(scan(c), throwsA(isA<WsdProtocolException>()));
       c.close();
       expect(tmp.listSync(), isEmpty);
     });

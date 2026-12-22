@@ -253,8 +253,14 @@ class ScannedPage {
   List<int> get bytes => _bytes ?? file!.readAsBytesSync();
 
   /// Effective resolution: final parameters first, then the request.
-  int get dpiX => job.resolutionX ?? settings.resolution;
-  int get dpiY => job.resolutionY ?? job.resolutionX ?? settings.resolution;
+  /// A missing or nonpositive final value falls back to the request.
+  int get dpiX => _positive(job.resolutionX) ?? settings.resolution;
+  int get dpiY =>
+      _positive(job.resolutionY) ??
+      _positive(job.resolutionX) ??
+      settings.resolution;
+
+  static int? _positive(int? v) => v != null && v > 0 ? v : null;
 }
 
 /// Values from `ScannerStatus`.

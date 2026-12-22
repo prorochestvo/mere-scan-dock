@@ -154,9 +154,17 @@ class MtomResult {
   /// other part files. Deletes all files and throws [WsdProtocolException]
   /// when none matches.
   MtomFilePart takeByCid(String href) {
-    final cid = Uri.decodeComponent(
-      href.startsWith('cid:') ? href.substring(4) : href,
-    );
+    final raw = href.startsWith('cid:') ? href.substring(4) : href;
+    final String cid;
+    try {
+      cid = Uri.decodeComponent(raw);
+    } on Object {
+      // Bad escapes throw ArgumentError; bad UTF-8 throws FormatException.
+      for (final p in files) {
+        _deleteQuietly(p.file);
+      }
+      throw WsdProtocolException('malformed xop:Include reference');
+    }
     MtomFilePart? found;
     for (final p in files) {
       if (found == null && p.contentId == cid) {
@@ -216,6 +224,7 @@ Future<MtomResult> readMtom(
 
   var buf = Uint8List(0);
   var state = _State.preamble;
+  var atBodyStart = true;
   var partIndex = 0;
   var isRoot = false;
   IOSink? sink;
@@ -246,13 +255,21 @@ Future<MtomResult> readMtom(
     while (true) {
       switch (state) {
         case _State.preamble:
-          final i = _indexOf(buf, delim, 0);
+          // A delimiter starts the body or follows a line break (RFC 2046).
+          if (atBodyStart && buf.length < delim.length) return;
+          if (atBodyStart && _indexOf(buf, delim, 0) == 0) {
+            buf = buf.sublist(delim.length);
+            state = _State.afterDelimiter;
+            continue;
+          }
+          atBodyStart = false;
+          final i = _indexOf(buf, marker, 0);
           if (i < 0) {
-            final keep = delim.length - 1;
+            final keep = marker.length - 1;
             if (buf.length > keep) buf = buf.sublist(buf.length - keep);
             return;
           }
-          buf = buf.sublist(i + delim.length);
+          buf = buf.sublist(i + marker.length);
           state = _State.afterDelimiter;
         case _State.afterDelimiter:
           if (buf.length < 2) return;
@@ -300,6 +317,9 @@ Future<MtomResult> readMtom(
             ).join();
             final file = File('${tempDir.path}/mtom-$name.part');
             files.add(MtomFilePart(headers, file));
+            // Create the file here so that a failure throws inside the
+            // parser's cleanup scope, not later from the sink.
+            file.createSync();
             sink = file.openWrite();
           }
           state = _State.body;
@@ -327,12 +347,14 @@ Future<MtomResult> readMtom(
 
   try {
     await for (final chunk in body) {
-      if (state == _State.done) continue;
       final next = Uint8List(buf.length + chunk.length)
         ..setRange(0, buf.length, buf)
         ..setRange(buf.length, buf.length + chunk.length, chunk);
       buf = next;
       await consume();
+      // Stop at the closing delimiter: a stall in the epilogue must not
+      // discard a complete image.
+      if (state == _State.done) break;
     }
     if (state != _State.done) {
       throw WsdProtocolException('MTOM body is truncated');
