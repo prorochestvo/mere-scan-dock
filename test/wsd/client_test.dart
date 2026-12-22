@@ -1,0 +1,113 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:merescandock/wsd/wsd.dart';
+import 'package:xml/xml.dart';
+
+import 'fake_scanner.dart';
+
+void main() {
+  group('scannerEndpoint', () {
+    test('bare IPv4 host uses port 3911 and /scanner', () {
+      expect(
+        scannerEndpoint('192.0.2.10').toString(),
+        'http://192.0.2.10:3911/scanner',
+      );
+    });
+    test('bare IPv6 host is bracketed', () {
+      expect(
+        scannerEndpoint('2001:db8::10').toString(),
+        'http://[2001:db8::10]:3911/scanner',
+      );
+    });
+    test('explicit URL overrides port and path', () {
+      expect(
+        scannerEndpoint('http://192.0.2.10:8080/wsd').toString(),
+        'http://192.0.2.10:8080/wsd',
+      );
+    });
+  });
+
+  test('envelope has SOAP 1.2 and WS-Addressing headers', () {
+    final text = buildEnvelope(
+      to: 'http://192.0.2.10:3911/scanner',
+      action: ScanAction.getScannerElements,
+      messageId: 'urn:uuid:00000000-0000-4000-8000-000000000000',
+      body: (b) => b.element('sca:GetScannerElementsRequest'),
+    );
+    final header = XmlDocument.parse(
+      text,
+    ).rootElement.findElements('Header', namespace: Ns.soap).single;
+    String h(String name) =>
+        header.findElements(name, namespace: Ns.wsa).single.innerText;
+    expect(h('To'), 'http://192.0.2.10:3911/scanner');
+    expect(h('Action'), ScanAction.getScannerElements);
+    expect(h('MessageID'), startsWith('urn:uuid:'));
+    expect(h('ReplyTo'), Ns.wsaAnonymous);
+  });
+
+  test('newMessageId is a version 4 urn:uuid', () {
+    expect(
+      newMessageId(),
+      matches(
+        RegExp(
+          r'^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-'
+          r'[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+        ),
+      ),
+    );
+  });
+
+  test('capabilities parse and defaults pick jfif, Gray, 150 DPI', () {
+    final caps = ScannerCapabilities.parse(parseBody(envelope(capabilities)));
+    expect(caps.formats, ['dib', 'jfif']);
+    expect(caps.resolutions, [75, 150, 300]);
+    expect((caps.maxWidth, caps.maxHeight), (8500, 11000));
+    final s = ScanSettings.defaults(caps);
+    expect(s.format, 'jfif');
+    expect(s.colorMode, 'Grayscale8');
+    expect(s.resolution, 150);
+  });
+
+  test('SOAP fault maps to WsdFault with subcode', () {
+    expect(
+      () => parseBody(envelope(fault('ServerErrorNotAcceptingJobs'))),
+      throwsA(
+        isA<WsdFault>().having(
+          (f) => f.subcode,
+          'subcode',
+          'sca:ServerErrorNotAcceptingJobs',
+        ),
+      ),
+    );
+  });
+
+  group('against the fake scanner', () {
+    late FakeScanner fake;
+    setUp(() async => fake = await FakeScanner.start());
+    tearDown(() => fake.close());
+
+    test('scanOnePage returns the image and final parameters', () async {
+      final client = WsdClient(fake.endpoint);
+      final page = await scanOnePage(client);
+      client.close();
+      expect(page.bytes, fake.jpeg);
+      expect(page.job.jobId, '7');
+      expect(page.job.pixelsPerLine, 850);
+      expect((page.dpiX, page.dpiY), (100, 100));
+      final create = fake.requests[1];
+      expect(create, contains('<sca:ImagesToTransfer sca:MustHonor="true">1<'));
+      expect(create, contains('<sca:InputSource sca:MustHonor="true">Platen<'));
+      expect(create, contains('<sca:Format sca:MustHonor="true">jfif<'));
+      expect(fake.requests[2], contains('<sca:JobToken>token-7<'));
+    });
+
+    test('a fault on an HTTP error response is reported', () async {
+      fake.createFaultSubcode = 'ServerErrorNotAcceptingJobs';
+      final client = WsdClient(fake.endpoint);
+      await expectLater(
+        scanOnePage(client),
+        throwsA(isA<WsdFault>().having((f) => f.httpStatus, 'status', 400)),
+      );
+      client.close();
+    });
+  });
+}
