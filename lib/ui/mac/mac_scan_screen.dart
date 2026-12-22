@@ -238,6 +238,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
       _s.statusIsError ? ScannerState.notReachable : ScannerState.notConnected,
   };
 
+  /// A toolbar button; its tooltip names the keyboard shortcut.
   Widget _shortcutButton({
     required Key key,
     required String label,
@@ -245,26 +246,13 @@ class _MacScanScreenState extends State<MacScanScreen> {
     required VoidCallback? onPressed,
     bool filled = false,
   }) {
-    final muted = scanColors(context).muted;
-    final child = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(label),
-        const SizedBox(width: 8),
-        Text(
-          shortcut,
-          style: TextStyle(
-            fontSize: 11,
-            color: filled && onPressed != null
-                ? Colors.white.withValues(alpha: 0.75)
-                : muted,
-          ),
-        ),
-      ],
+    final child = Text(label);
+    return Tooltip(
+      message: '$label ($shortcut)',
+      child: filled
+          ? FilledButton(key: key, onPressed: onPressed, child: child)
+          : OutlinedButton(key: key, onPressed: onPressed, child: child),
     );
-    return filled
-        ? FilledButton(key: key, onPressed: onPressed, child: child)
-        : OutlinedButton(key: key, onPressed: onPressed, child: child);
   }
 
   Widget _toolbar(ScanColors colors) {
@@ -597,42 +585,71 @@ class _MacScanScreenState extends State<MacScanScreen> {
   );
 
   Widget _scannerSection(ScanColors colors) {
-    final locked = _s.busy || _s.capabilities != null && _s.pageCount > 0;
+    final connected = _s.capabilities != null;
+    final editable = !_s.busy && !connected;
     final recent = _s.address;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _heading(colors, 'Scanner'),
-        Row(
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _address,
+      builder: (context, value, _) {
+        final problem = editable ? addressProblem(value.text) : null;
+        final canConnect =
+            editable && value.text.trim().isNotEmpty && problem == null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: TextField(
-                key: const Key('address'),
-                controller: _address,
-                enabled: !locked,
-                decoration: const InputDecoration(
-                  isDense: true,
-                  hintText: '192.0.2.10',
-                  border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 8,
+            _heading(colors, 'Scanner'),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('address'),
+                    controller: _address,
+                    enabled: editable,
+                    autocorrect: false,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'IP, host:port or URL',
+                      errorText: problem,
+                      errorMaxLines: 3,
+                      border: const OutlineInputBorder(),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 8,
+                      ),
+                    ),
+                    onSubmitted: (v) {
+                      if (canConnect) _s.connect(v);
+                    },
                   ),
                 ),
-                onSubmitted: (v) => _s.connect(v),
-              ),
+                const SizedBox(width: 8),
+                connected
+                    ? OutlinedButton(
+                        key: const Key('disconnect'),
+                        onPressed: _s.canDisconnect ? _s.disconnect : null,
+                        child: const Text('Disconnect'),
+                      )
+                    : OutlinedButton(
+                        key: const Key('connect'),
+                        onPressed: canConnect
+                            ? () => _s.connect(_address.text)
+                            : null,
+                        child: const Text('Connect'),
+                      ),
+              ],
             ),
-            const SizedBox(width: 8),
-            OutlinedButton(
-              key: const Key('connect'),
-              onPressed: locked ? null : () => _s.connect(_address.text),
-              child: const Text('Connect'),
-            ),
+            if (connected && !_s.canDisconnect && _s.pageCount > 0)
+              _hint(
+                colors,
+                'Start a new document to change the scanner.',
+                key: const Key('scanner-locked'),
+              )
+            else if (recent.isNotEmpty)
+              _hint(colors, 'Recent: $recent', key: const Key('recent')),
           ],
-        ),
-        if (recent.isNotEmpty)
-          _hint(colors, 'Recent: $recent', key: const Key('recent')),
-      ],
+        );
+      },
     );
   }
 
@@ -837,16 +854,12 @@ class _MacScanScreenState extends State<MacScanScreen> {
           ],
         ),
         const SizedBox(height: 12),
-        OutlinedButton(
-          key: const Key('newDocument'),
-          onPressed: _canNewDocument ? _newDocument : null,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Text('New Document'),
-              const SizedBox(width: 8),
-              Text('⌘N', style: TextStyle(fontSize: 11, color: colors.muted)),
-            ],
+        Tooltip(
+          message: 'New Document (⌘N)',
+          child: OutlinedButton(
+            key: const Key('newDocument'),
+            onPressed: _canNewDocument ? _newDocument : null,
+            child: const Text('New Document'),
           ),
         ),
       ],

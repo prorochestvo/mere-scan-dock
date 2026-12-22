@@ -163,6 +163,26 @@ void main() {
     await second;
   });
 
+  test('addressProblem accepts hosts and http or https URLs', () {
+    expect(addressProblem(''), isNull);
+    expect(addressProblem('192.0.2.10'), isNull);
+    expect(addressProblem('https://192.0.2.10:8443/scanner'), isNull);
+    expect(addressProblem('host:99999'), contains('port'));
+    expect(addressProblem('ftp://192.0.2.10'), contains('http'));
+  });
+
+  test('disconnect is refused with pages and allowed without', () async {
+    await connect();
+    await h.session.scanNextPage();
+    expect(h.session.canDisconnect, isFalse);
+    h.session.disconnect();
+    expect(h.session.phase, SessionPhase.ready);
+    h.session.newDocument();
+    h.session.disconnect();
+    expect(h.session.phase, SessionPhase.disconnected);
+    expect(h.session.capabilities, isNull);
+  });
+
   test('a second tap during a scan starts no second job', () async {
     await connect();
     fake.stallAt = 1000;

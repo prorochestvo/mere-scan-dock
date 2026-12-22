@@ -90,6 +90,7 @@ void main() {
       find.byKey(const Key('address')),
       '127.0.0.1:${fake.endpoint.port}',
     );
+    await t.pump();
     await t.tap(find.byKey(const Key('connect')));
     await until(t, () => t.any(find.textContaining('Ready')));
     for (var n = 1; n <= 2; n++) {
@@ -113,6 +114,7 @@ void main() {
       find.byKey(const Key('address')),
       '127.0.0.1:${fake.endpoint.port}',
     );
+    await t.pump();
     await t.tap(find.byKey(const Key('connect')));
     await until(t, () => t.any(find.textContaining('Ready')));
     await t.tap(find.byKey(const Key('settings-done')));

@@ -64,6 +64,19 @@ class ExportOptions {
   final String baseName;
 }
 
+/// The problem with the scanner address [input], or null when it is valid
+/// or empty. Accepts what [scannerEndpoint] accepts: `host`, `host:port`,
+/// an IPv6 address, or an `http://` or `https://` URL.
+String? addressProblem(String input) {
+  if (input.trim().isEmpty) return null;
+  try {
+    scannerEndpoint(input);
+    return null;
+  } on FormatException catch (e) {
+    return e.message;
+  }
+}
+
 /// Returns [name] without `/`, `:` and `\`, trimmed. Empty becomes null.
 String? sanitizeBaseName(String name) {
   final clean = name.replaceAll(RegExp(r'[/:\\]'), '-').trim();
@@ -354,6 +367,22 @@ class ScanSession extends ChangeNotifier {
       if (isLocalNetworkDenied(e)) _retry = _Retry.connect;
       _setStatus(describeError(e), error: true);
     }
+  }
+
+  /// True when a scanner is connected and Disconnect is allowed: the
+  /// session is ready and the document has no pages.
+  bool get canDisconnect =>
+      _phase == SessionPhase.ready && _caps != null && _pages.isEmpty;
+
+  /// Closes the connection to the scanner. The preview is removed. Ignored
+  /// unless [canDisconnect].
+  void disconnect() {
+    if (!canDisconnect) return;
+    _clearPreview();
+    _closeClient();
+    _caps = null;
+    _phase = SessionPhase.disconnected;
+    _setStatus('Disconnected. Enter the scanner address, then connect.');
   }
 
   /// Scans one page. Ignored while another action runs.

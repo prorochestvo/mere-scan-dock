@@ -517,6 +517,7 @@ void main() {
       );
       await t.pump();
       await t.enterText(find.byKey(const Key('address')), address());
+      await t.pump();
       await t.tap(find.byKey(const Key('connect')));
       await until(t, () => connected(t) || hasRetry(t));
       return h;

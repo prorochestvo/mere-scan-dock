@@ -109,6 +109,7 @@ void main() {
       find.byKey(const Key('address')),
       '127.0.0.1:${fake.endpoint.port}',
     );
+    await t.pump();
     await t.tap(find.byKey(const Key('connect')));
     await until(t, () => h.session.capabilities != null);
     await t.tap(find.byKey(const Key('settings-done')));
@@ -146,6 +147,7 @@ void main() {
       find.byKey(const Key('address')),
       '127.0.0.1:${fake.endpoint.port}',
     );
+    await t.pump();
     await t.tap(find.byKey(const Key('connect')));
     await until(t, () => h.session.capabilities != null);
     await t.tap(find.byKey(const Key('settings-done')));
@@ -201,9 +203,10 @@ void main() {
     for (var attempt = 0; attempt < 2; attempt++) {
       await t.tap(find.byKey(const Key('settings-button')));
       await t.pumpAndSettle();
-      await t.enterText(find.byKey(const Key('address')), 'host:99999');
-      await t.tap(find.byKey(const Key('connect')));
+      await t.enterText(find.byKey(const Key('address')), '127.0.0.1:1');
       await t.pump();
+      await t.tap(find.byKey(const Key('connect')));
+      await until(t, () => h.session.phase == SessionPhase.disconnected);
       await t.tap(find.byKey(const Key('settings-done')));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('error-card')), findsOneWidget);
@@ -211,6 +214,34 @@ void main() {
       await t.pump();
       expect(find.byKey(const Key('error-card')), findsNothing);
     }
+  });
+
+  screenTest('an invalid address blocks Connect; Disconnect after connect', (
+    t,
+  ) async {
+    await pumpScreen(t);
+    await t.tap(find.byKey(const Key('settings-button')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('address')), 'host:99999');
+    await t.pump();
+    expect(find.textContaining('port must be from 1 to 65535'), findsOneWidget);
+    expect(
+      t.widget<FilledButton>(find.byKey(const Key('connect'))).onPressed,
+      isNull,
+    );
+    await t.tap(find.byKey(const Key('settings-done')));
+    await t.pumpAndSettle();
+    await connect(t);
+    await t.tap(find.byKey(const Key('settings-button')));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const Key('disconnect')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('disconnect')));
+    await t.pump();
+    expect(h.session.phase, SessionPhase.disconnected);
+    expect(find.byKey(const Key('connect')), findsOneWidget);
+    await t.tap(find.byKey(const Key('settings-done')));
+    await t.pumpAndSettle();
   });
 
   screenTest('a long press then a drag reorders the pages', (t) async {
@@ -383,9 +414,10 @@ void main() {
     await pumpScreen(t);
     await t.tap(find.byKey(const Key('settings-button')));
     await t.pumpAndSettle();
-    await t.enterText(find.byKey(const Key('address')), 'host:99999');
-    await t.tap(find.byKey(const Key('connect')));
+    await t.enterText(find.byKey(const Key('address')), '127.0.0.1:1');
     await t.pump();
+    await t.tap(find.byKey(const Key('connect')));
+    await until(t, () => h.session.phase == SessionPhase.disconnected);
     await t.tap(find.byKey(const Key('settings-done')));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('error-card')), findsOneWidget);

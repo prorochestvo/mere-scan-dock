@@ -254,31 +254,60 @@ class _SettingsSheetState extends State<SettingsSheet> {
   );
 
   Widget _scannerGroup(ScanColors colors) {
-    final locked = _s.busy || _s.capabilities != null && _s.pageCount > 0;
-    return _group(colors, [
-      const Text('Scanner', style: TextStyle(fontWeight: FontWeight.w500)),
-      const SizedBox(height: 8),
-      TextField(
-        key: const Key('address'),
-        controller: widget.address,
-        enabled: !locked,
-        keyboardType: TextInputType.url,
-        autocorrect: false,
-        decoration: const InputDecoration(
-          labelText: 'Scanner address',
-          hintText: '192.0.2.10 or 192.0.2.10:3911',
-        ),
-        onSubmitted: (v) => _s.connect(v),
-      ),
-      const SizedBox(height: 8),
-      Align(
-        alignment: Alignment.centerRight,
-        child: FilledButton(
-          key: const Key('connect'),
-          onPressed: locked ? null : () => _s.connect(widget.address.text),
-          child: const Text('Connect'),
-        ),
-      ),
-    ]);
+    final connected = _s.capabilities != null;
+    final editable = !_s.busy && !connected;
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: widget.address,
+      builder: (context, value, _) {
+        final problem = editable ? addressProblem(value.text) : null;
+        final canConnect =
+            editable && value.text.trim().isNotEmpty && problem == null;
+        return _group(colors, [
+          const Text('Scanner', style: TextStyle(fontWeight: FontWeight.w500)),
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('address'),
+            controller: widget.address,
+            enabled: editable,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            decoration: InputDecoration(
+              labelText: 'Scanner address',
+              hintText: 'IP, host:port or URL',
+              errorText: problem,
+              errorMaxLines: 3,
+            ),
+            onSubmitted: (v) {
+              if (canConnect) _s.connect(v);
+            },
+          ),
+          if (connected && !_s.canDisconnect && _s.pageCount > 0) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Start a new document to change the scanner.',
+              key: const Key('scanner-locked'),
+              style: TextStyle(color: colors.muted, fontSize: 12),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: connected
+                ? OutlinedButton(
+                    key: const Key('disconnect'),
+                    onPressed: _s.canDisconnect ? _s.disconnect : null,
+                    child: const Text('Disconnect'),
+                  )
+                : FilledButton(
+                    key: const Key('connect'),
+                    onPressed: canConnect
+                        ? () => _s.connect(widget.address.text)
+                        : null,
+                    child: const Text('Connect'),
+                  ),
+          ),
+        ]);
+      },
+    );
   }
 }

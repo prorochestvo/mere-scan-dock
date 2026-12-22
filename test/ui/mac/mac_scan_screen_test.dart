@@ -105,6 +105,7 @@ void main() {
       find.byKey(const Key('address')),
       '127.0.0.1:${fake.endpoint.port}',
     );
+    await t.pump();
     await t.tap(find.byKey(const Key('connect')));
     await until(t, () => s.phase == SessionPhase.ready);
     await t.pump();
@@ -150,11 +151,13 @@ void main() {
     await until(t, () => exporter.calls > 0 && s.phase == SessionPhase.ready);
   }
 
-  screenTest('toolbar shows shortcuts; only Scan Page is filled', (t) async {
+  screenTest('toolbar tooltips name the shortcuts; only Scan Page is '
+      'filled', (t) async {
     await pumpScreen(t);
-    expect(find.text('⌘R'), findsOneWidget);
-    expect(find.text('⌘↩'), findsOneWidget);
-    expect(find.text('⌘S'), findsOneWidget);
+    expect(find.text('⌘R'), findsNothing);
+    for (final m in ['Preview (⌘R)', 'Scan Page (⌘↩)', 'Save As… (⌘S)']) {
+      expect(find.byTooltip(m), findsOneWidget);
+    }
     expect(find.byType(FilledButton), findsOneWidget);
     expect(
       find.descendant(
@@ -340,13 +343,29 @@ void main() {
     expect(t.getTopLeft(find.byKey(const Key('address'))).dy, lessThan(120));
   });
 
-  screenTest('an error shows in a card that can be dismissed', (t) async {
+  screenTest('an invalid address shows under the field and blocks Connect', (
+    t,
+  ) async {
     await pumpScreen(t);
     await t.enterText(find.byKey(const Key('address')), 'host:99999');
+    await t.pump();
+    expect(find.textContaining('port must be from 1 to 65535'), findsOneWidget);
+    expect(
+      t.widget<OutlinedButton>(find.byKey(const Key('connect'))).onPressed,
+      isNull,
+    );
+    expect(find.byType(ErrorCard), findsNothing);
+  });
+
+  screenTest('an error shows in a card that can be dismissed', (t) async {
+    await pumpScreen(t);
+    // Port 1 on loopback refuses the connection.
+    await t.enterText(find.byKey(const Key('address')), '127.0.0.1:1');
+    await t.pump();
     await t.tap(find.byKey(const Key('connect')));
+    await until(t, () => s.phase == SessionPhase.disconnected);
     await t.pump();
     expect(find.byType(ErrorCard), findsOneWidget);
-    expect(find.textContaining('port must be from 1 to 65535'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
     expect(
       t.widget<ScannerChip>(find.byType(ScannerChip)).state,
@@ -357,8 +376,29 @@ void main() {
     expect(find.byType(ErrorCard), findsNothing);
     // The same error again shows a new card.
     await t.tap(find.byKey(const Key('connect')));
+    await until(t, () => s.phase == SessionPhase.disconnected);
     await t.pump();
     expect(find.byType(ErrorCard), findsOneWidget);
+  });
+
+  screenTest('Disconnect replaces Connect; pages lock the scanner', (t) async {
+    await pumpScreen(t);
+    await connect(t);
+    expect(find.byKey(const Key('connect')), findsNothing);
+    await t.tap(find.byKey(const Key('disconnect')));
+    await t.pump();
+    expect(s.phase, SessionPhase.disconnected);
+    expect(s.capabilities, isNull);
+    expect(find.byKey(const Key('connect')), findsOneWidget);
+    await connect(t);
+    await t.tap(find.byKey(const Key('scan')));
+    await until(t, () => s.pageCount == 1 && s.phase == SessionPhase.ready);
+    await t.pump();
+    expect(
+      t.widget<OutlinedButton>(find.byKey(const Key('disconnect'))).onPressed,
+      isNull,
+    );
+    expect(find.byKey(const Key('scanner-locked')), findsOneWidget);
   });
 
   group('Save As', () {
