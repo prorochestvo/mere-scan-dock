@@ -118,6 +118,21 @@ void main() {
       expect(fake.requests[2], contains('<sca:JobToken>token-7<'));
     });
 
+    test('the trace records the image envelope and MIME headers', () async {
+      final events = <String, String?>{};
+      final client = WsdClient(
+        fake.endpoint,
+        trace: (event, [detail]) => events[event] = detail,
+      );
+      await scanOnePage(client);
+      client.close();
+      expect(
+        events['response RetrieveImage envelope'],
+        contains('xop:Include'),
+      );
+      expect(events['mime part'], contains('content-id'));
+    });
+
     test('a fault on an HTTP error response is reported', () async {
       fake.createFaultSubcode = 'ServerErrorNotAcceptingJobs';
       final client = WsdClient(fake.endpoint);

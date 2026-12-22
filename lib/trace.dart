@@ -5,7 +5,8 @@ import 'package:path_provider/path_provider.dart';
 /// Appends WS-Scan protocol events to a debug trace file.
 ///
 /// The file is in the app support directory, outside the repository.
-/// It can hold the scanner address: do not commit it.
+/// It holds full SOAP responses: the scanner address, device name,
+/// location, and identifiers. Do not commit it.
 class DebugTrace {
   DebugTrace._(this.file);
 

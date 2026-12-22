@@ -139,7 +139,7 @@ class WsdClient {
     return ScanJob.parse(parseBody(res.text, httpStatus: res.code));
   }
 
-  /// Retrieves the image of [job] and returns its raw bytes.
+  /// Retrieves the image of [job] and returns it as a [ScannedPage].
   Future<ScannedPage> retrieveImage(
     ScanJob job,
     ScanSettings settings, {
@@ -245,7 +245,7 @@ class WsdClient {
     );
     if (r.statusCode < 200 || r.statusCode >= 300) {
       try {
-        parseBody(res.text, httpStatus: r.statusCode); // throws WsdFault
+        parseBody(res.text, httpStatus: r.statusCode); // throws a fault if any
       } on WsdProtocolException {
         // No SOAP fault in the body: report the HTTP status below.
       }
