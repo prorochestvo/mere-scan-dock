@@ -61,6 +61,12 @@ class FakeWakelock implements ScreenWakelock {
   }
 }
 
+extension TestExport on ScanSession {
+  /// Exports all pages as one PDF named `scan.pdf`.
+  Future<void> exportPdf() =>
+      export(const ExportOptions(format: ExportFormat.pdf, baseName: 'scan'));
+}
+
 class SessionHarness {
   SessionHarness(
     this.root, {
@@ -71,6 +77,7 @@ class SessionHarness {
     Future<DebugTrace?> Function()? openTrace,
     PageProcessor? pageProcessor,
     FakeWakelock? wakelock,
+    DateTime Function()? now,
   }) : store = store ?? MemoryStore(),
        wakelock = wakelock ?? FakeWakelock(),
        exporter = exporter ?? CapturingExporter() {
@@ -84,6 +91,7 @@ class SessionHarness {
       openTrace: openTrace ?? () async => null,
       pageProcessor: pageProcessor,
       wakelock: this.wakelock,
+      now: now,
     );
     session = ScanSession(deps);
   }
@@ -145,12 +153,14 @@ class GatedClient extends WsdClient {
     ScanSettings settings, {
     required String jobName,
     required Directory tempDir,
+    void Function(ScanJob job)? onJob,
     void Function(int receivedBytes)? onProgress,
   }) async {
     final page = await super.scanPage(
       settings,
       jobName: jobName,
       tempDir: tempDir,
+      onJob: onJob,
       onProgress: onProgress,
     );
     returned.complete();
@@ -222,6 +232,7 @@ class CountingClient extends WsdClient {
     ScanSettings settings, {
     required String jobName,
     required Directory tempDir,
+    void Function(ScanJob job)? onJob,
     void Function(int receivedBytes)? onProgress,
   }) {
     scans++;
@@ -229,6 +240,7 @@ class CountingClient extends WsdClient {
       settings,
       jobName: jobName,
       tempDir: tempDir,
+      onJob: onJob,
       onProgress: onProgress,
     );
   }

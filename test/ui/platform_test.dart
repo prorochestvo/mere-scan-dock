@@ -54,6 +54,7 @@ class FlakyClient extends WsdClient {
     ScanSettings settings, {
     required String jobName,
     required Directory tempDir,
+    void Function(ScanJob job)? onJob,
     void Function(int receivedBytes)? onProgress,
   }) async {
     if (failures > 0) {
@@ -65,6 +66,7 @@ class FlakyClient extends WsdClient {
       settings,
       jobName: jobName,
       tempDir: tempDir,
+      onJob: onJob,
       onProgress: onProgress,
     );
   }
@@ -233,18 +235,19 @@ void main() {
       expect(usableResolutions(caps), [2400]);
     });
 
-    test('the hint shows for color at 600 dpi only', () async {
+    test('the time hint follows the measured settings', () async {
       fake.resolutions = [150, 600, 1200];
       final h = await connected();
       expect(h.session.resolutions, [150, 600]);
-      expect(h.session.slowScanHint, isFalse);
+      expect(h.session.timeHint, 'about 10 s per page');
       h.session.setColorMode('RGB24');
       h.session.setResolution(1200); // Hidden: ignored.
       expect(h.session.resolution, 150);
+      expect(h.session.timeHint, isNull);
       h.session.setResolution(600);
-      expect(h.session.slowScanHint, isTrue);
+      expect(h.session.timeHint, 'about 4.5 min per page');
       h.session.setColorMode('Grayscale8');
-      expect(h.session.slowScanHint, isFalse);
+      expect(h.session.timeHint, isNull);
     });
   });
 
@@ -309,7 +312,7 @@ void main() {
       final h = await connected(exporter: gated);
       await h.session.scanNextPage();
       h.wakelock.events.clear();
-      final done = h.session.done();
+      final done = h.session.exportPdf();
       await gated.started.future;
       expect(h.wakelock.held, isTrue);
       gated.release.complete();
@@ -323,7 +326,7 @@ void main() {
       final h = await connected(exporter: failing);
       await h.session.scanNextPage();
       h.wakelock.events.clear();
-      await h.session.done();
+      await h.session.exportPdf();
       expect(h.wakelock.events, ['acquire', 'release']);
     });
   });
@@ -434,7 +437,7 @@ void main() {
       );
       final h = await connected(exporter: exporter);
       await h.session.scanNextPage();
-      final done = h.session.done();
+      final done = h.session.exportPdf();
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(sawFile, [true]);
       gate.complete();
@@ -442,9 +445,12 @@ void main() {
       expect(sawFile, [true, true]);
       expect(params.single.sharePositionOrigin, origin);
       expect(params.single.files!.single.mimeType, 'application/pdf');
-      expect(h.session.pageCount, 0);
-      expect(h.session.status, 'The PDF was exported.');
-      expect(h.leftovers(), isEmpty);
+      expect(h.session.pageCount, 1);
+      expect(
+        h.session.status,
+        'The document was exported. The pages are kept.',
+      );
+      expect(h.leftovers().where((e) => e.path.contains('export-')), isEmpty);
     });
 
     test('a dismissed sheet keeps the pages', () async {
@@ -453,10 +459,10 @@ void main() {
       );
       final h = await connected(exporter: exporter);
       await h.session.scanNextPage();
-      await h.session.done();
+      await h.session.exportPdf();
       expect(h.session.pageCount, 1);
       expect(h.session.status, contains('pages are kept'));
-      expect(h.leftovers().where((e) => e.path.endsWith('scan.pdf')), isEmpty);
+      expect(h.leftovers().where((e) => e.path.endsWith('.pdf')), isEmpty);
     });
 
     test('a share failure keeps the pages and reports it', () async {
@@ -465,7 +471,7 @@ void main() {
       );
       final h = await connected(exporter: exporter);
       await h.session.scanNextPage();
-      await h.session.done();
+      await h.session.exportPdf();
       expect(h.session.pageCount, 1);
       expect(h.session.statusIsError, isTrue);
     });
@@ -511,16 +517,19 @@ void main() {
       return h;
     }
 
-    testWidgets('shows the slow hint and hides oversize resolutions', (
+    testWidgets('shows the time hint and hides oversize resolutions', (
       t,
     ) async {
       fake.resolutions = [150, 600, 1200];
       await pump(t);
-      expect(find.byKey(const Key('slowHint')), findsNothing);
+      expect(
+        find.text('This setting takes about 10 s per page.'),
+        findsOneWidget,
+      );
       await choose(t, 'colorMode', 'Color');
       await choose(t, 'resolution', '600 DPI');
       expect(
-        find.text('Color at 600 dpi takes about 5 minutes per page.'),
+        find.text('This setting takes about 4.5 min per page.'),
         findsOneWidget,
       );
       await t.tap(find.byKey(const Key('resolution')));

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../document/document.dart';
+import 'scan_progress.dart';
 import 'scan_session.dart';
 
 /// The single screen: address, settings, page count, and actions.
@@ -58,7 +59,9 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
             const SizedBox(height: 16),
             _actions(),
             const SizedBox(height: 16),
-            if (_s.busy) const LinearProgressIndicator(),
+            if (_s.busy) LinearProgressIndicator(value: _s.progress?.fraction),
+            if (_s.progress case final progress?)
+              Text(formatProgress(progress), key: const Key('progress')),
             const SizedBox(height: 8),
             SelectableText(
               _s.status,
@@ -132,13 +135,10 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
           ),
         ],
       ),
-      if (_s.slowScanHint)
-        const Padding(
-          padding: EdgeInsets.only(top: 8),
-          child: Text(
-            'Color at 600 dpi takes about 5 minutes per page.',
-            key: Key('slowHint'),
-          ),
+      if (_s.timeHint case final hint?)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text('This setting takes $hint.', key: const Key('timeHint')),
         ),
       const SizedBox(height: 8),
       Text(
@@ -216,7 +216,14 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
         ),
         FilledButton.tonal(
           key: widget.doneKey,
-          onPressed: ready && hasPages ? _s.done : null,
+          onPressed: ready && hasPages
+              ? () => _s.export(
+                  ExportOptions(
+                    format: ExportFormat.pdf,
+                    baseName: _s.documentName,
+                  ),
+                )
+              : null,
           child: const Text('Done'),
         ),
         if (_s.canRetry)
@@ -226,7 +233,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
             child: const Text('Retry'),
           ),
         TextButton(
-          onPressed: ready && hasPages ? _s.discard : null,
+          onPressed: ready && hasPages ? _s.newDocument : null,
           child: const Text('Discard'),
         ),
         Text('Pages: ${_s.pageCount}', key: const Key('pageCount')),

@@ -10,11 +10,17 @@ import '../wsd/wsd.dart';
 import 'address_store.dart';
 import 'export.dart';
 import 'messages.dart';
+import 'page_list.dart';
+import 'scan_progress.dart';
 import 'wakelock.dart';
 
-/// What the session does now. Scan, Done and Discard run only in `ready`;
+/// What the session does now. Scan, Preview, Export and New Document run only
+/// in `ready`;
 /// Cancel runs only in `scanning`; Connect runs when no operation is busy.
 enum SessionPhase { disconnected, connecting, ready, scanning, saving }
+
+/// How often the session reads the progress estimate during a scan.
+const progressInterval = Duration(milliseconds: 250);
 
 /// The longest wait for `CancelJob` when the app leaves the foreground. iOS
 /// can suspend the app at any moment.
@@ -33,6 +39,35 @@ List<int> usableResolutions(ScannerCapabilities caps) {
         r,
   ];
   return fits.isEmpty ? [caps.resolutions.first] : fits;
+}
+
+/// The kind of scan that runs: a page for the document or a preview.
+enum ScanKind { page, preview }
+
+/// Which pages an image export writes. A PDF always holds all pages.
+enum ExportScope { all, selected }
+
+/// What the user chose in the export dialog.
+class ExportOptions {
+  const ExportOptions({
+    required this.format,
+    this.jpegQuality = 90,
+    this.scope = ExportScope.all,
+    required this.baseName,
+  });
+
+  final ExportFormat format;
+  final int jpegQuality;
+  final ExportScope scope;
+
+  /// The file name without extension. The session removes path separators.
+  final String baseName;
+}
+
+/// Returns [name] without `/`, `:` and `\`, trimmed. Empty becomes null.
+String? sanitizeBaseName(String name) {
+  final clean = name.replaceAll(RegExp(r'[/:\\]'), '-').trim();
+  return clean.isEmpty ? null : clean;
 }
 
 /// Creates the client for a confirmed endpoint.
@@ -57,8 +92,10 @@ class SessionDependencies {
     Future<DebugTrace?> Function()? openTrace,
     PageProcessor? pageProcessor,
     ScreenWakelock? wakelock,
+    DateTime Function()? now,
   }) : wakelock = wakelock ?? const PluginWakelock(),
        pageProcessor = pageProcessor ?? processPage,
+       now = now ?? DateTime.now,
        clientFactory = clientFactory ?? ((e, t) => WsdClient(e, trace: t)),
        tempRoot = tempRoot ?? getTemporaryDirectory,
        openTrace = openTrace ?? DebugTrace.open;
@@ -70,15 +107,17 @@ class SessionDependencies {
   final Future<DebugTrace?> Function() openTrace;
   final PageProcessor pageProcessor;
   final ScreenWakelock wakelock;
+  final DateTime Function() now;
 }
 
 /// One document session: a connected scanner and the pages scanned so far.
 ///
 /// Scanned pages live in a session directory under the temporary root. The
-/// directory is deleted when the document is exported, discarded, or the
-/// session is disposed.
+/// directory is deleted when a new document starts or the session is disposed.
 class ScanSession extends ChangeNotifier {
-  ScanSession(this._deps);
+  ScanSession(this._deps) {
+    _pages.addListener(_notify);
+  }
 
   final SessionDependencies _deps;
 
@@ -90,11 +129,20 @@ class ScanSession extends ChangeNotifier {
   String? _colorMode;
   int? _resolution;
   TonalAdjustment _tonal = const TonalAdjustment();
-  final List<ProcessedPage> _pages = [];
+  final PageList _pages = PageList();
+  ProcessedPage? _previewPage;
+  ScanKind? _scanKind;
+  ScanProgress? _progress;
+  Timer? _progressTimer;
+  String? _documentName;
+  String? _host;
 
   WsdClient? _client;
   DebugTrace? _trace;
   Directory? _dir;
+
+  /// The index of the next stored page. It never goes back, so no page file
+  /// path repeats in one run (the image cache keys on the path).
   int _nextIndex = 0;
   bool _disposed = false;
 
@@ -127,8 +175,75 @@ class ScanSession extends ChangeNotifier {
     return caps == null ? const [] : usableResolutions(caps);
   }
 
-  /// True when color at 600 DPI is selected. The HP needs minutes per page.
-  bool get slowScanHint => _colorMode == 'RGB24' && _resolution == 600;
+  /// The measured time per page for the selected setting, or null.
+  String? get timeHint {
+    final mode = _colorMode;
+    final dpi = _resolution;
+    return mode == null || dpi == null ? null : scanTimeHint(mode, dpi);
+  }
+
+  /// The scanner name, else the host of the endpoint; null before connect.
+  String? get scannerName => _caps?.name ?? (_caps == null ? null : _host);
+
+  /// True when the last error was a probable local network denial.
+  bool get localNetworkDenied => _retry != null;
+
+  /// The kind of the running scan; null when no scan runs.
+  ScanKind? get scanKind => _scanKind;
+
+  /// The progress of the running scan; null when no scan runs.
+  ScanProgress? get progress => _progress;
+
+  /// The last preview, or null. It is not part of the document.
+  ProcessedPage? get previewPage => _previewPage;
+
+  /// The pages of the document in order.
+  List<ProcessedPage> get pages => _pages.snapshot();
+
+  /// The selected page index, or null.
+  int? get selectedPage => _pages.selected;
+
+  /// True while a page edit is allowed.
+  bool get _canEdit =>
+      _phase == SessionPhase.ready || _phase == SessionPhase.scanning;
+
+  /// The document name. It defaults to `Scan YYYY-MM-DD` (local date).
+  String get documentName => _documentName ?? _defaultName();
+
+  set documentName(String value) {
+    _documentName = value;
+    _notify();
+  }
+
+  String _defaultName() {
+    final d = _deps.now().toLocal();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return 'Scan ${d.year.toString().padLeft(4, '0')}-${two(d.month)}-'
+        '${two(d.day)}';
+  }
+
+  /// Selects page [i]. The preview goes away.
+  void select(int i) {
+    if (!_canEdit) return;
+    _clearPreview();
+    _pages.select(i);
+    _notify();
+  }
+
+  /// Moves a page; [newIndex] follows `ReorderableListView` semantics.
+  void reorder(int oldIndex, int newIndex) {
+    if (_canEdit) _pages.reorder(oldIndex, newIndex);
+  }
+
+  /// Turns page [i] one quarter turn clockwise.
+  void rotate(int i) {
+    if (_canEdit) _pages.rotate(i);
+  }
+
+  /// Removes page [i] and its file.
+  void removePage(int i) {
+    if (_canEdit) _pages.remove(i);
+  }
 
   /// True when the last error was a probable local network denial and
   /// [retry] can repeat the failed action.
@@ -144,6 +259,7 @@ class ScanSession extends ChangeNotifier {
     return switch (action) {
       _Retry.connect => connect(address ?? _address),
       _Retry.scan => scanNextPage(),
+      _Retry.preview => preview(),
     };
   }
 
@@ -197,6 +313,7 @@ class ScanSession extends ChangeNotifier {
       _setStatus(e.message, error: true);
       return;
     }
+    _host = endpoint.host;
     _phase = SessionPhase.connecting;
     _retry = null;
     _setStatus('Connecting to the scanner.');
@@ -235,20 +352,35 @@ class ScanSession extends ChangeNotifier {
   }
 
   /// Scans one page. Ignored while another action runs.
-  Future<void> scanNextPage() async {
+  Future<void> scanNextPage() => _scan(ScanKind.page);
+
+  /// Scans a low-resolution preview of the sheet on the glass. The preview
+  /// is not added to the document.
+  Future<void> preview() => _scan(ScanKind.preview);
+
+  Future<void> _scan(ScanKind kind) async {
     final client = _client;
     final caps = _caps;
     if (_phase != SessionPhase.ready || client == null || caps == null) return;
+    final isPreview = kind == ScanKind.preview;
     _phase = SessionPhase.scanning;
+    _scanKind = kind;
     _fileOperation = true;
     _cancelRequested = false;
     _stoppedInBackground = false;
     _processing = false;
     _retry = null;
+    _progress = const ScanProgress(ScanStage.starting);
+    var estimator = ProgressEstimator(expectedBytes: null, now: _deps.now);
+    _progressTimer = Timer.periodic(progressInterval, (_) {
+      _setProgress(estimator.snapshot());
+    });
     unawaited(_acquireWakelock());
     _setStatus(
-      'Scanning page ${_pages.length + 1}. A large page can take several '
-      'minutes.',
+      isPreview
+          ? 'Scanning a preview.'
+          : 'Scanning page ${_pages.length + 1}. A large page can take '
+                'several minutes.',
     );
     Directory? dir;
     Directory? rawDir;
@@ -258,22 +390,39 @@ class ScanSession extends ChangeNotifier {
       dir = await _sessionDir();
       rawDir = await dir.createTemp('raw-');
       _checkNotCancelled();
-      final settings = ScanSettings.checked(
-        caps,
-        colorMode: _colorMode,
-        resolution: _resolution,
-      );
+      final settings = isPreview
+          ? ScanSettings.checked(
+              caps,
+              colorMode: caps.colorModes.contains('Grayscale8')
+                  ? 'Grayscale8'
+                  : _colorMode,
+              resolution: usableResolutions(caps).first,
+            )
+          : ScanSettings.checked(
+              caps,
+              colorMode: _colorMode,
+              resolution: _resolution,
+            );
       final page = await client.scanPage(
         settings,
-        jobName: 'merescandock-${DateTime.now().millisecondsSinceEpoch}',
+        jobName: 'merescandock-${_deps.now().millisecondsSinceEpoch}',
         tempDir: rawDir,
+        onJob: (job) {
+          estimator = ProgressEstimator(
+            expectedBytes: job.expectedImageBytes,
+            now: _deps.now,
+          );
+        },
+        onProgress: (received) => estimator.onBytes(received),
       );
       if (_disposed) return;
       if (page == null) {
         throw WsdProtocolException('the scanner returned no image');
       }
       _processing = true;
+      estimator.transferDone();
       _checkNotCancelled();
+      _progress = estimator.snapshot();
       _status = 'Processing the page.';
       _notify();
       processed = await _deps.pageProcessor(
@@ -284,19 +433,30 @@ class ScanSession extends ChangeNotifier {
       );
       if (_disposed) return;
       _checkNotCancelled();
-      _pages.add(processed);
       published = true;
+      if (isPreview) {
+        _clearPreview();
+        _previewPage = processed;
+      } else {
+        _clearPreview();
+        _pages.add(processed);
+      }
       _phase = SessionPhase.ready;
       _setStatus(
-        '${_pages.length} ${_pages.length == 1 ? 'page' : 'pages'} scanned. '
-        'Change the sheet and scan the next page, or tap Done.',
+        isPreview
+            ? 'Preview ready. Adjust the sheet, then scan the page.'
+            : '${_pages.length} ${_pages.length == 1 ? 'page' : 'pages'} '
+                  'scanned. Change the sheet and scan the next page, or '
+                  'export the document.',
       );
     } on _SessionDisposed {
       // The session is gone; the finally block removes the files.
     } on Exception catch (e) {
       if (!_disposed) {
         _phase = SessionPhase.ready;
-        if (isLocalNetworkDenied(e)) _retry = _Retry.scan;
+        if (isLocalNetworkDenied(e)) {
+          _retry = isPreview ? _Retry.preview : _Retry.scan;
+        }
         _setStatus(
           e is ScanCancelled && _stoppedInBackground
               ? 'The scan stopped because the app went to the background. '
@@ -307,11 +467,35 @@ class ScanSession extends ChangeNotifier {
       }
     } finally {
       _processing = false;
+      _stopProgress();
       unawaited(_releaseWakelock());
       _deleteQuietly(rawDir);
       if (!published) _deleteQuietly(processed?.file);
       _endFileOperation(dir);
+      _notify();
     }
+  }
+
+  void _setProgress(ScanProgress value) {
+    if (_progress == value) return;
+    _progress = value;
+    _notify();
+  }
+
+  void _stopProgress() {
+    _progressTimer?.cancel();
+    _progressTimer = null;
+    _progress = null;
+    _scanKind = null;
+  }
+
+  /// True while the progress timer runs.
+  @visibleForTesting
+  bool get progressTimerActive => _progressTimer != null;
+
+  void _clearPreview() {
+    _deleteQuietly(_previewPage?.file);
+    _previewPage = null;
   }
 
   void _checkNotCancelled() {
@@ -344,37 +528,67 @@ class ScanSession extends ChangeNotifier {
     return cancel(bound: backgroundCancelBound);
   }
 
-  /// Builds the PDF from the completed pages and exports it.
-  Future<void> done() async {
+  /// Builds the files for [options] from the current pages and exports them.
+  /// The pages stay in the document.
+  Future<void> export(ExportOptions options) async {
     if (_phase != SessionPhase.ready || _pages.isEmpty) return;
+    final snapshot = _pages.snapshot();
+    final selected = _pages.selected;
+    final chosen =
+        options.format != ExportFormat.pdf &&
+            options.scope == ExportScope.selected &&
+            selected != null
+        ? [snapshot[selected]]
+        : snapshot;
+    final baseName = sanitizeBaseName(options.baseName) ?? _defaultName();
     _phase = SessionPhase.saving;
     _fileOperation = true;
     _retry = null;
     unawaited(_acquireWakelock());
-    _setStatus('Building the PDF.');
+    _setStatus(
+      options.format == ExportFormat.pdf
+          ? 'Building the PDF.'
+          : 'Preparing the images.',
+    );
     Directory? dir;
-    File? pdf;
+    Directory? exportDir;
     try {
-      final bytes = await buildPdf(List.of(_pages));
-      if (_disposed) return;
       dir = await _sessionDir();
-      pdf = File('${dir.path}/scan.pdf');
-      await pdf.writeAsBytes(bytes, flush: true);
+      exportDir = await dir.createTemp('export-');
+      final List<File> files;
+      if (options.format == ExportFormat.pdf) {
+        final bytes = await buildPdf(chosen);
+        if (_disposed) return;
+        files = [
+          await File(
+            '${exportDir.path}/$baseName.pdf',
+          ).writeAsBytes(bytes, flush: true),
+        ];
+      } else {
+        files = await encodePages(
+          chosen,
+          format: options.format,
+          jpegQuality: options.jpegQuality,
+          directory: exportDir,
+          baseName: baseName,
+        );
+      }
       if (_disposed) return;
-      _setStatus('Saving the PDF.');
+      final names = [for (final f in files) f.uri.pathSegments.last];
+      _setStatus('Saving.');
       final result = await _deps.exporter.export(
-        [pdf],
-        format: ExportFormat.pdf,
-        names: const ['scan.pdf'],
+        files,
+        format: options.format,
+        names: names,
       );
       switch (result) {
         case ExportDone(:final where):
-          _discardPages();
           _phase = SessionPhase.ready;
           _setStatus(
             where == null
-                ? 'The PDF was exported.'
-                : 'Saved to $where. Place a sheet to start a new document.',
+                ? 'The document was exported. The pages are kept.'
+                : 'Saved to $where. The pages are kept; start a new '
+                      'document to clear them.',
           );
         case ExportDismissed():
           _phase = SessionPhase.ready;
@@ -385,31 +599,35 @@ class ScanSession extends ChangeNotifier {
     } on Exception catch (e) {
       if (!_disposed) {
         _phase = SessionPhase.ready;
-        _setStatus(
-          '${describeError(e is ExportFailure ? e.cause : e, context: ErrorContext.save)} '
-          'The pages are kept.',
-          error: true,
-        );
+        _setStatus(_exportErrorText(e, total: chosen.length), error: true);
       }
     } finally {
       unawaited(_releaseWakelock());
-      _deleteQuietly(pdf);
+      _deleteQuietly(exportDir);
       _endFileOperation(dir);
     }
   }
 
-  /// Drops all pages and their files.
-  void discard() {
-    if (_phase != SessionPhase.ready || _pages.isEmpty) return;
-    _discardPages();
-    _setStatus('The pages were discarded.');
+  String _exportErrorText(Exception e, {required int total}) {
+    if (e is ExportFailure) {
+      return 'Saved ${e.savedCount} of $total files. ${e.failedName} was not '
+          'saved. ${describeError(e.cause, context: ErrorContext.save)} '
+          'The pages are kept.';
+    }
+    return '${describeError(e, context: ErrorContext.save)} '
+        'The pages are kept.';
   }
 
-  void _discardPages() {
+  /// Drops all pages, the preview and their files. The UI asks first.
+  void newDocument() {
+    if (_phase != SessionPhase.ready) return;
+    if (_pages.isEmpty && _previewPage == null) return;
+    _clearPreview();
     _pages.clear();
-    _nextIndex = 0;
+    _documentName = null;
     _deleteQuietly(_dir);
     _dir = null;
+    _setStatus('Started a new document.');
   }
 
   Future<Directory> _sessionDir() async {
@@ -470,6 +688,8 @@ class ScanSession extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _progressTimer?.cancel();
+    _progressTimer = null;
     final client = _client;
     _client = null;
     if (client != null) {
@@ -486,6 +706,8 @@ class ScanSession extends ChangeNotifier {
       _deleteQuietly(_dir);
       _dir = null;
     }
+    _pages.removeListener(_notify);
+    _pages.dispose();
     super.dispose();
   }
 }
@@ -501,7 +723,7 @@ void _deleteQuietly(FileSystemEntity? entity) {
 }
 
 /// The action that [ScanSession.retry] repeats.
-enum _Retry { connect, scan }
+enum _Retry { connect, scan, preview }
 
 /// Thrown inside an operation when the session was disposed under it.
 class _SessionDisposed implements Exception {

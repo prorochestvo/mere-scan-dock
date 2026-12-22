@@ -389,10 +389,12 @@ class WsdClient {
   ///
   /// [onProgress] gets 0 once after the job is created, then the cumulative
   /// count of `RetrieveImage` body bytes read, once per received chunk.
+  /// [onJob] gets the created job just before that 0 call.
   Future<ScannedPage?> scanPage(
     ScanSettings settings, {
     required String jobName,
     required Directory tempDir,
+    void Function(ScanJob job)? onJob,
     void Function(int receivedBytes)? onProgress,
   }) async {
     if (_pageActive) throw StateError('a page job is already active');
@@ -407,6 +409,7 @@ class WsdClient {
         await (_cancelling ??= _sendCancelJob(job.jobId, timeouts.cancel));
         throw const ScanCancelled();
       }
+      onJob?.call(job);
       onProgress?.call(0);
       try {
         return await retrieveImage(
