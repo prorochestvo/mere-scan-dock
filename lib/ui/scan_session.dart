@@ -239,6 +239,7 @@ class ScanSession extends ChangeNotifier {
   }
 
   void _checkNotCancelled() {
+    if (_disposed) throw const _SessionDisposed();
     if (_cancelRequested) throw const ScanCancelled();
   }
 

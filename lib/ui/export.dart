@@ -119,6 +119,7 @@ Future<void> _copyDirect(
   final target = File(destination);
   Directory? backupDir;
   File? backup;
+  var keepBackup = false;
   try {
     if (await target.exists()) {
       backupDir = await (backupRoot ?? Directory.systemTemp).createTemp(
@@ -128,16 +129,26 @@ Future<void> _copyDirect(
     }
     try {
       await copy(source, destination);
-    } on Object {
+    } on Object catch (error, stack) {
       if (backup != null) {
-        await backup.copy(destination);
+        try {
+          await backup.copy(destination);
+        } on FileSystemException {
+          // Keep the only intact copy and tell the user where it is.
+          keepBackup = true;
+          throw FileSystemException(
+            'The save failed and the original file could not be restored. '
+            'A copy of the original is at ${backup.path}',
+            destination,
+          );
+        }
       } else {
         await _deleteQuietly(target);
       }
-      rethrow;
+      Error.throwWithStackTrace(error, stack);
     }
   } finally {
-    if (backupDir != null) {
+    if (backupDir != null && !keepBackup) {
       try {
         await backupDir.delete(recursive: true);
       } on FileSystemException {

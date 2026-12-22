@@ -142,6 +142,33 @@ void main() {
         expect(locked.listSync(), hasLength(1));
         expect(backups.listSync(), isEmpty);
       }, skip: root);
+
+      test('a failed restore keeps the backup and names it', () async {
+        final src = File('${dir.path}/src.pdf')..writeAsStringSync('new');
+        final dst = File('${locked.path}/out.pdf')..writeAsStringSync('old');
+        lock();
+        Object? error;
+        try {
+          await savePdfAtomically(
+            src,
+            dst.path,
+            backupRoot: backups,
+            copy: (from, to) async {
+              File(to).writeAsStringSync('ne'); // Half of the new bytes.
+              // Make the backup unreadable so the restore fails.
+              Process.runSync('chmod', ['-R', '0000', backups.path]);
+              throw const FileSystemException('disk full');
+            },
+          );
+        } on FileSystemException catch (e) {
+          error = e;
+        }
+        Process.runSync('chmod', ['-R', 'u+rwX', backups.path]);
+        final kept = backups.listSync(recursive: true).whereType<File>();
+        expect(kept, hasLength(1));
+        expect(kept.single.readAsStringSync(), 'old');
+        expect(error.toString(), contains(kept.single.path));
+      }, skip: root);
     });
 
     test('the dialog exporter returns dismissed without a path', () async {
