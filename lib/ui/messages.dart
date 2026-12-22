@@ -13,6 +13,7 @@ String describeError(
   ErrorContext context = ErrorContext.connect,
 }) {
   return switch (error) {
+    _ when isLocalNetworkDenied(error) => localNetworkDeniedMessage,
     ScanFailure f => _describeFailure(f),
     WsdProtocolException() when context != ErrorContext.connect =>
       'The scanner sent an unexpected reply. Scan the page again.',
@@ -31,6 +32,21 @@ String describeError(
       'Cannot use the temporary storage: $message.',
     _ => 'Unexpected error: $error',
   };
+}
+
+/// The text for a probable refusal of local network access.
+const localNetworkDeniedMessage =
+    'Local network access may be denied. Allow it in Settings > Privacy > '
+    'Local Network, then retry.';
+
+/// True when [error] is a socket error with `EHOSTUNREACH` (65) or
+/// `ENETUNREACH` (51), the codes that macOS and iOS return while the
+/// local network permission is denied or its prompt is open.
+bool isLocalNetworkDenied(Object error) {
+  final cause = error is ScanTransportFailure ? error.cause : error;
+  if (cause is! SocketException) return false;
+  final code = cause.osError?.errorCode;
+  return code == 65 || code == 51;
 }
 
 String _describeFailure(ScanFailure failure) {

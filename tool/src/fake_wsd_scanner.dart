@@ -80,6 +80,9 @@ class FakeScanner {
   /// capabilities list only this format.
   String imageFormat = 'jfif';
 
+  /// The advertised platen resolutions; null keeps the built-in list.
+  List<int>? resolutions;
+
   /// Wait before every answer, for slow-scanner tests.
   Duration responseDelay = Duration.zero;
 
@@ -189,15 +192,30 @@ class FakeScanner {
   static String? _jobId(String body) =>
       RegExp(r'<sca:JobId>([^<]*)</sca:JobId>').firstMatch(body)?.group(1);
 
-  String get _capabilities => imageFormat == 'jfif'
-      ? capabilities
-      : capabilities.replaceAll(
-          RegExp(
-            r'<sca:FormatValue>dib</sca:FormatValue>\n'
-            r'<sca:FormatValue>jfif</sca:FormatValue>',
-          ),
-          '<sca:FormatValue>$imageFormat</sca:FormatValue>',
-        );
+  String get _capabilities {
+    var xml = capabilities;
+    if (imageFormat != 'jfif') {
+      xml = xml.replaceAll(
+        RegExp(
+          r'<sca:FormatValue>dib</sca:FormatValue>\n'
+          r'<sca:FormatValue>jfif</sca:FormatValue>',
+        ),
+        '<sca:FormatValue>$imageFormat</sca:FormatValue>',
+      );
+    }
+    if (resolutions != null) {
+      xml = xml
+          .replaceFirst(
+            RegExp(r'<sca:Widths>.*</sca:Widths>'),
+            '<sca:Widths>${resolutions!.map((r) => '<sca:Width>$r</sca:Width>').join()}</sca:Widths>',
+          )
+          .replaceFirst(
+            RegExp(r'<sca:Heights>.*</sca:Heights>'),
+            '<sca:Heights>${resolutions!.map((r) => '<sca:Height>$r</sca:Height>').join()}</sca:Heights>',
+          );
+    }
+    return xml;
+  }
 
   String get _createResponse => createResponse.replaceFirst(
     '<sca:Format>jfif</sca:Format>',

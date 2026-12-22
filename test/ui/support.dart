@@ -6,6 +6,7 @@ import 'package:merescandock/trace.dart';
 import 'package:merescandock/ui/address_store.dart';
 import 'package:merescandock/ui/export.dart';
 import 'package:merescandock/ui/scan_session.dart';
+import 'package:merescandock/ui/wakelock.dart';
 import 'package:merescandock/wsd/wsd.dart';
 
 class MemoryStore implements AddressStore {
@@ -36,6 +37,25 @@ class CapturingExporter implements PdfExporter {
   }
 }
 
+/// Records wakelock calls without the plugin.
+class FakeWakelock implements ScreenWakelock {
+  final events = <String>[];
+  bool get held => _depth > 0;
+  int _depth = 0;
+
+  @override
+  Future<void> acquire() async {
+    events.add('acquire');
+    _depth++;
+  }
+
+  @override
+  Future<void> release() async {
+    events.add('release');
+    _depth--;
+  }
+}
+
 class SessionHarness {
   SessionHarness(
     this.root, {
@@ -45,7 +65,9 @@ class SessionHarness {
     Future<Directory> Function()? tempRoot,
     Future<DebugTrace?> Function()? openTrace,
     PageProcessor? pageProcessor,
+    FakeWakelock? wakelock,
   }) : store = store ?? MemoryStore(),
+       wakelock = wakelock ?? FakeWakelock(),
        exporter = exporter ?? CapturingExporter() {
     deps = SessionDependencies(
       store: this.store,
@@ -56,6 +78,7 @@ class SessionHarness {
       tempRoot: tempRoot ?? () async => root,
       openTrace: openTrace ?? () async => null,
       pageProcessor: pageProcessor,
+      wakelock: this.wakelock,
     );
     session = ScanSession(deps);
   }
@@ -63,6 +86,7 @@ class SessionHarness {
   final Directory root;
   final MemoryStore store;
   final PdfExporter exporter;
+  final FakeWakelock wakelock;
   CapturingExporter get captured => exporter as CapturingExporter;
   late final SessionDependencies deps;
   late final ScanSession session;

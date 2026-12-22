@@ -1,0 +1,429 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:merescandock/ui/app.dart';
+import 'package:merescandock/ui/export.dart';
+import 'package:merescandock/ui/messages.dart';
+import 'package:merescandock/ui/scan_session.dart';
+import 'package:merescandock/wsd/wsd.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../wsd/fake_scanner.dart';
+import 'support.dart';
+
+SocketException _socket(int code) => SocketException(
+  'unreachable',
+  osError: OSError('No route', code),
+  address: InternetAddress('192.0.2.10'),
+);
+
+/// A factory whose first client fails its first request with [error].
+ClientFactory _failFirst(Object error) {
+  var made = 0;
+  return (e, t) => FlakyClient(e, error, failures: made++ == 0 ? 1 : 0);
+}
+
+/// A client that fails the first [failures] requests with [error].
+class FlakyClient extends WsdClient {
+  FlakyClient(super.endpoint, this.error, {this.failures = 1})
+    : super(busyRetryDelays: const []);
+  final Object error;
+  int failures;
+
+  @override
+  Future<ScannerCapabilities> getScannerElements() async {
+    if (failures > 0) {
+      failures--;
+      throw ScanTransportFailure(error);
+    }
+    return super.getScannerElements();
+  }
+
+  @override
+  Future<ScannedPage?> scanPage(
+    ScanSettings settings, {
+    required String jobName,
+    required Directory tempDir,
+  }) async {
+    if (failures > 0) {
+      failures--;
+      throw ScanTransportFailure(error);
+    }
+    return super.scanPage(settings, jobName: jobName, tempDir: tempDir);
+  }
+}
+
+void main() {
+  late FakeScanner fake;
+  late Directory root;
+
+  setUp(() async {
+    // The widget test binding fakes HTTP; the fake scanner needs real sockets.
+    HttpOverrides.global = null;
+    fake = await FakeScanner.start();
+    root = await Directory.systemTemp.createTemp('ui-test-');
+  });
+
+  tearDown(() async {
+    await fake.close();
+    root.deleteSync(recursive: true);
+  });
+
+  String address() => '127.0.0.1:${fake.endpoint.port}';
+
+  Future<SessionHarness> connected({
+    PdfExporter? exporter,
+    ClientFactory? clientFactory,
+  }) async {
+    final h = SessionHarness(
+      root,
+      exporter: exporter,
+      clientFactory: clientFactory,
+    );
+    addTearDown(h.session.dispose);
+    await h.session.connect(address());
+    return h;
+  }
+
+  group('local network error mapping', () {
+    test('EHOSTUNREACH and ENETUNREACH map to the permission text', () {
+      for (final code in [65, 51]) {
+        expect(describeError(_socket(code)), localNetworkDeniedMessage);
+        expect(
+          describeError(ScanTransportFailure(_socket(code))),
+          contains('Settings > Privacy > Local Network'),
+        );
+      }
+    });
+
+    test('other socket errors keep the generic text', () {
+      expect(isLocalNetworkDenied(_socket(61)), isFalse);
+      expect(isLocalNetworkDenied(const SocketException('x')), isFalse);
+      expect(
+        describeError(ScanTransportFailure(_socket(61))),
+        contains('Cannot reach the scanner'),
+      );
+    });
+
+    test('connect keeps a Retry that connects again', () async {
+      final h = SessionHarness(root, clientFactory: _failFirst(_socket(65)));
+      addTearDown(h.session.dispose);
+      await h.session.connect(address());
+      expect(h.session.phase, SessionPhase.disconnected);
+      expect(h.session.status, localNetworkDeniedMessage);
+      expect(h.session.canRetry, isTrue);
+      await h.session.retry();
+      expect(h.session.phase, SessionPhase.ready, reason: h.session.status);
+      expect(h.session.canRetry, isFalse);
+    });
+
+    test('a scan keeps a Retry that scans again', () async {
+      final h = SessionHarness(
+        root,
+        clientFactory: (e, t) => FlakyClient(e, _socket(51), failures: 0),
+      );
+      addTearDown(h.session.dispose);
+      await h.session.connect(address());
+      (h.session.clientForTest as FlakyClient).failures = 1;
+      await h.session.scanNextPage();
+      expect(h.session.status, localNetworkDeniedMessage);
+      expect(h.session.canRetry, isTrue);
+      await h.session.retry();
+      expect(h.session.pageCount, 1, reason: h.session.status);
+      expect(h.session.canRetry, isFalse);
+    });
+  });
+
+  group('resolutions and the slow hint', () {
+    test('hides resolutions whose Letter page exceeds the pixel cap', () {
+      const caps = ScannerCapabilities(
+        formats: ['jfif'],
+        colorModes: ['RGB24'],
+        resolutions: [150, 300, 600, 1200, 2400],
+        maxWidth: 8500,
+        maxHeight: 11000,
+      );
+      expect(usableResolutions(caps), [150, 300, 600]);
+    });
+
+    test('keeps the lowest resolution when none fits', () {
+      const caps = ScannerCapabilities(
+        formats: ['jfif'],
+        colorModes: ['RGB24'],
+        resolutions: [2400, 4800],
+        maxWidth: 8500,
+        maxHeight: 11000,
+      );
+      expect(usableResolutions(caps), [2400]);
+    });
+
+    test('the hint shows for color at 600 dpi only', () async {
+      fake.resolutions = [150, 600, 1200];
+      final h = await connected();
+      expect(h.session.resolutions, [150, 600]);
+      expect(h.session.slowScanHint, isFalse);
+      h.session.setColorMode('RGB24');
+      h.session.setResolution(1200); // Hidden: ignored.
+      expect(h.session.resolution, 150);
+      h.session.setResolution(600);
+      expect(h.session.slowScanHint, isTrue);
+      h.session.setColorMode('Grayscale8');
+      expect(h.session.slowScanHint, isFalse);
+    });
+  });
+
+  group('wakelock', () {
+    test('is held during a scan and released after', () async {
+      final h = await connected();
+      final scan = h.session.scanNextPage();
+      expect(h.wakelock.held, isTrue);
+      await scan;
+      expect(h.wakelock.held, isFalse);
+      expect(h.wakelock.events, ['acquire', 'release']);
+    });
+
+    test('is released after a failed scan', () async {
+      final h = await connected();
+      fake.createFaultSubcode = 'ServerErrorNotAcceptingJobs';
+      await h.session.scanNextPage();
+      expect(h.wakelock.events, ['acquire', 'release']);
+    });
+
+    test('is released after a cancelled scan', () async {
+      final h = await connected();
+      fake.stallAt = 1000;
+      final scan = h.session.scanNextPage();
+      await fake.stalled.future;
+      expect(h.wakelock.held, isTrue);
+      await h.session.cancel();
+      await scan;
+      expect(h.wakelock.events, ['acquire', 'release']);
+    });
+
+    test('is released when the session is disposed during a scan', () async {
+      final h = await connected();
+      fake.stallAt = 1000;
+      final scan = h.session.scanNextPage();
+      await fake.stalled.future;
+      h.session.dispose();
+      await scan;
+      expect(h.wakelock.events, ['acquire', 'release']);
+    });
+
+    test('covers the PDF build and the export', () async {
+      final gated = GatedExporter();
+      final h = await connected(exporter: gated);
+      await h.session.scanNextPage();
+      h.wakelock.events.clear();
+      final done = h.session.done();
+      await gated.started.future;
+      expect(h.wakelock.held, isTrue);
+      gated.release.complete();
+      await done;
+      expect(h.wakelock.events, ['acquire', 'release']);
+    });
+
+    test('is released when the export fails', () async {
+      final failing = CapturingExporter()
+        ..failWith = const FileSystemException('no');
+      final h = await connected(exporter: failing);
+      await h.session.scanNextPage();
+      h.wakelock.events.clear();
+      await h.session.done();
+      expect(h.wakelock.events, ['acquire', 'release']);
+    });
+  });
+
+  group('app lifecycle', () {
+    test(
+      'stopping for the background aborts the scan and keeps pages',
+      () async {
+        final h = await connected();
+        await h.session.scanNextPage();
+        fake.stallAt = 1000;
+        final scan = h.session.scanNextPage();
+        await fake.stalled.future;
+        await h.session.stopForBackground();
+        await scan;
+        expect(h.session.phase, SessionPhase.ready);
+        expect(h.session.pageCount, 1);
+        expect(h.session.statusIsError, isFalse);
+        expect(h.session.status, contains('background'));
+        expect(fake.requestsFor('CancelJob'), hasLength(1));
+        expect(h.leftovers().where((e) => e.path.contains('raw-')), isEmpty);
+        fake.stallAt = null;
+        await h.session.scanNextPage();
+        expect(h.session.pageCount, 2, reason: h.session.status);
+      },
+    );
+
+    test('does nothing while no scan runs', () async {
+      final h = await connected();
+      await h.session.stopForBackground();
+      expect(h.session.status, startsWith('Connected'));
+      expect(fake.requestsFor('CancelJob'), isEmpty);
+    });
+
+    test('does not wait longer than the bound for CancelJob', () async {
+      final h = await connected();
+      fake.stallAt = 1000;
+      final scan = h.session.scanNextPage();
+      await fake.stalled.future;
+      fake.responseDelay = const Duration(seconds: 30);
+      final watch = Stopwatch()..start();
+      await h.session.cancel(bound: const Duration(milliseconds: 100));
+      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+      await scan;
+      expect(h.session.phase, SessionPhase.ready);
+    });
+  });
+
+  group('share exporter', () {
+    ShareResult shared(ShareResultStatus status) => ShareResult('x', status);
+
+    test('keeps the PDF until the share returns, then deletes it', () async {
+      final gate = Completer<void>();
+      final sawFile = <bool>[];
+      final params = <ShareParams>[];
+      const origin = Rect.fromLTWH(10, 20, 30, 40);
+      final exporter = ShareSheetExporter(
+        origin: () => origin,
+        share: (p) async {
+          params.add(p);
+          final path = p.files!.single.path;
+          sawFile.add(File(path).existsSync());
+          await gate.future;
+          sawFile.add(File(path).existsSync());
+          return shared(ShareResultStatus.success);
+        },
+      );
+      final h = await connected(exporter: exporter);
+      await h.session.scanNextPage();
+      final done = h.session.done();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(sawFile, [true]);
+      gate.complete();
+      await done;
+      expect(sawFile, [true, true]);
+      expect(params.single.sharePositionOrigin, origin);
+      expect(params.single.files!.single.mimeType, 'application/pdf');
+      expect(h.session.pageCount, 0);
+      expect(h.session.status, 'The PDF was exported.');
+      expect(h.leftovers(), isEmpty);
+    });
+
+    test('a dismissed sheet keeps the pages', () async {
+      final exporter = ShareSheetExporter(
+        share: (_) async => shared(ShareResultStatus.dismissed),
+      );
+      final h = await connected(exporter: exporter);
+      await h.session.scanNextPage();
+      await h.session.done();
+      expect(h.session.pageCount, 1);
+      expect(h.session.status, contains('pages are kept'));
+      expect(h.leftovers().where((e) => e.path.endsWith('scan.pdf')), isEmpty);
+    });
+
+    test('a share failure keeps the pages and reports it', () async {
+      final exporter = ShareSheetExporter(
+        share: (_) async => throw const FileSystemException('denied'),
+      );
+      final h = await connected(exporter: exporter);
+      await h.session.scanNextPage();
+      await h.session.done();
+      expect(h.session.pageCount, 1);
+      expect(h.session.statusIsError, isTrue);
+    });
+  });
+
+  group('screen', () {
+    Future<void> until(WidgetTester t, bool Function() done) async {
+      HttpOverrides.global = null;
+      for (var i = 0; i < 1000 && !done(); i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await t.pump();
+      }
+      expect(done(), isTrue);
+    }
+
+    String status(WidgetTester t) =>
+        t.widget<SelectableText>(find.byKey(const Key('status'))).data!;
+
+    Future<void> choose(WidgetTester t, String key, String label) async {
+      await t.tap(find.byKey(Key(key)));
+      await t.pumpAndSettle();
+      await t.tap(find.text(label).last);
+      await t.pumpAndSettle();
+    }
+
+    Future<SessionHarness> pump(
+      WidgetTester t, {
+      ClientFactory? clientFactory,
+    }) async {
+      final h = SessionHarness(root, clientFactory: clientFactory);
+      await t.pumpWidget(MereScanDockApp(dependencies: h.deps));
+      await t.pump();
+      await t.enterText(find.byKey(const Key('address')), address());
+      await t.tap(find.text('Connect'));
+      await until(
+        t,
+        () =>
+            t.any(find.byKey(const Key('areaLimit'))) ||
+            t.any(find.byKey(const Key('retry'))),
+      );
+      return h;
+    }
+
+    testWidgets('shows the slow hint and hides oversize resolutions', (
+      t,
+    ) async {
+      fake.resolutions = [150, 600, 1200];
+      await pump(t);
+      expect(find.byKey(const Key('slowHint')), findsNothing);
+      await choose(t, 'colorMode', 'Color');
+      await choose(t, 'resolution', '600 DPI');
+      expect(
+        find.text('Color at 600 dpi takes about 5 minutes per page.'),
+        findsOneWidget,
+      );
+      await t.tap(find.byKey(const Key('resolution')));
+      await t.pumpAndSettle();
+      expect(find.text('1200 DPI'), findsNothing);
+      expect(find.text('150 DPI'), findsWidgets);
+    });
+
+    testWidgets('shows Retry after a local network error', (t) async {
+      await pump(t, clientFactory: _failFirst(_socket(65)));
+      expect(find.byKey(const Key('retry')), findsOneWidget);
+      expect(find.textContaining('Local network access'), findsOneWidget);
+      await t.tap(find.byKey(const Key('retry')));
+      await until(t, () => t.any(find.byKey(const Key('areaLimit'))));
+      expect(find.byKey(const Key('retry')), findsNothing);
+    });
+
+    testWidgets('pausing the app stops the scan', (t) async {
+      await pump(t);
+      await t.tap(find.text('Scan next page'));
+      await until(t, () => status(t).startsWith('1 page'));
+      fake.stallAt = 1000;
+      await t.tap(find.text('Scan next page'));
+      await until(t, () => fake.stalled.isCompleted);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      // A paused binding builds no frames; resume it to read the screen.
+      await t.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
+      for (final state in [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        t.binding.handleAppLifecycleStateChanged(state);
+      }
+      await until(t, () => status(t).contains('background'));
+      expect(fake.requestsFor('CancelJob'), hasLength(1));
+    });
+  });
+}

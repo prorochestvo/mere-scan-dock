@@ -10,10 +10,29 @@ import '../wsd/wsd.dart';
 import 'address_store.dart';
 import 'export.dart';
 import 'messages.dart';
+import 'wakelock.dart';
 
 /// What the session does now. Scan, Done and Discard run only in `ready`;
 /// Cancel runs only in `scanning`; Connect runs when no operation is busy.
 enum SessionPhase { disconnected, connecting, ready, scanning, saving }
+
+/// The longest wait for `CancelJob` when the app leaves the foreground. iOS
+/// can suspend the app at any moment.
+const backgroundCancelBound = Duration(seconds: 2);
+
+/// The platen resolutions whose full-size page the app can decode, ascending.
+///
+/// A resolution whose page exceeds [maxPagePixels] is hidden. When no
+/// resolution fits, the lowest one stays so the user can still scan.
+List<int> usableResolutions(ScannerCapabilities caps) {
+  final fits = [
+    for (final r in caps.resolutions)
+      if ((caps.maxWidth * r ~/ 1000) * (caps.maxHeight * r ~/ 1000) <=
+          maxPagePixels)
+        r,
+  ];
+  return fits.isEmpty ? [caps.resolutions.first] : fits;
+}
 
 /// Creates the client for a confirmed endpoint.
 typedef ClientFactory = WsdClient Function(Uri endpoint, WsdTrace? trace);
@@ -36,7 +55,9 @@ class SessionDependencies {
     Future<Directory> Function()? tempRoot,
     Future<DebugTrace?> Function()? openTrace,
     PageProcessor? pageProcessor,
-  }) : pageProcessor = pageProcessor ?? processPage,
+    ScreenWakelock? wakelock,
+  }) : wakelock = wakelock ?? const PluginWakelock(),
+       pageProcessor = pageProcessor ?? processPage,
        clientFactory = clientFactory ?? ((e, t) => WsdClient(e, trace: t)),
        tempRoot = tempRoot ?? getTemporaryDirectory,
        openTrace = openTrace ?? DebugTrace.open;
@@ -47,6 +68,7 @@ class SessionDependencies {
   final Future<Directory> Function() tempRoot;
   final Future<DebugTrace?> Function() openTrace;
   final PageProcessor pageProcessor;
+  final ScreenWakelock wakelock;
 }
 
 /// One document session: a connected scanner and the pages scanned so far.
@@ -81,6 +103,16 @@ class ScanSession extends ChangeNotifier {
   /// Set by [cancel]; covers the whole page operation, not only the request.
   bool _cancelRequested = false;
 
+  /// True when the current cancel came from the app leaving the foreground.
+  bool _stoppedInBackground = false;
+
+  /// The action that follows a local network error; null otherwise.
+  _Retry? _retry;
+
+  /// The current client, for tests.
+  @visibleForTesting
+  WsdClient? get clientForTest => _client;
+
   SessionPhase get phase => _phase;
   String get status => _status;
   bool get statusIsError => _statusIsError;
@@ -88,6 +120,30 @@ class ScanSession extends ChangeNotifier {
   ScannerCapabilities? get capabilities => _caps;
   String? get colorMode => _colorMode;
   int? get resolution => _resolution;
+
+  /// The resolutions to offer: those with a page the app can decode.
+  List<int> get resolutions {
+    final caps = _caps;
+    return caps == null ? const [] : usableResolutions(caps);
+  }
+
+  /// True when color at 600 DPI is selected. The HP needs minutes per page.
+  bool get slowScanHint => _colorMode == 'RGB24' && _resolution == 600;
+
+  /// True when the last error was a probable local network denial and
+  /// [retry] can repeat the failed action.
+  bool get canRetry => _retry != null && !busy;
+
+  /// Repeats the action that failed with a local network error.
+  Future<void> retry() {
+    final action = _retry;
+    if (busy || action == null) return Future.value();
+    return switch (action) {
+      _Retry.connect => connect(_address),
+      _Retry.scan => scanNextPage(),
+    };
+  }
+
   TonalAdjustment get tonal => _tonal;
   int get pageCount => _pages.length;
   bool get busy =>
@@ -116,7 +172,7 @@ class ScanSession extends ChangeNotifier {
   }
 
   void setResolution(int value) {
-    if (_caps?.resolutions.contains(value) ?? false) {
+    if (resolutions.contains(value)) {
       _resolution = value;
       _notify();
     }
@@ -139,6 +195,7 @@ class ScanSession extends ChangeNotifier {
       return;
     }
     _phase = SessionPhase.connecting;
+    _retry = null;
     _setStatus('Connecting to the scanner.');
     _closeClient();
     try {
@@ -154,7 +211,10 @@ class ScanSession extends ChangeNotifier {
       if (_disposed) return;
       _caps = caps;
       _colorMode = defaults.colorMode;
-      _resolution = defaults.resolution;
+      final usable = usableResolutions(caps);
+      _resolution = usable.contains(defaults.resolution)
+          ? defaults.resolution
+          : usable.first;
       _phase = SessionPhase.ready;
       _setStatus('Connected. Place a sheet on the glass, then scan.');
       try {
@@ -166,6 +226,7 @@ class ScanSession extends ChangeNotifier {
       _caps = null;
       _closeClient();
       _phase = SessionPhase.disconnected;
+      if (isLocalNetworkDenied(e)) _retry = _Retry.connect;
       _setStatus(describeError(e), error: true);
     }
   }
@@ -178,6 +239,9 @@ class ScanSession extends ChangeNotifier {
     _phase = SessionPhase.scanning;
     _fileOperation = true;
     _cancelRequested = false;
+    _stoppedInBackground = false;
+    _retry = null;
+    unawaited(_acquireWakelock());
     _setStatus(
       'Scanning page ${_pages.length + 1}. A large page can take several '
       'minutes.',
@@ -227,12 +291,17 @@ class ScanSession extends ChangeNotifier {
     } on Exception catch (e) {
       if (!_disposed) {
         _phase = SessionPhase.ready;
+        if (isLocalNetworkDenied(e)) _retry = _Retry.scan;
         _setStatus(
-          describeError(e, context: ErrorContext.scan),
+          e is ScanCancelled && _stoppedInBackground
+              ? 'The scan stopped because the app went to the background. '
+                    'Completed pages are kept.'
+              : describeError(e, context: ErrorContext.scan),
           error: e is! ScanCancelled,
         );
       }
     } finally {
+      unawaited(_releaseWakelock());
       _deleteQuietly(rawDir);
       if (!published) _deleteQuietly(processed?.file);
       _endFileOperation(dir);
@@ -244,16 +313,29 @@ class ScanSession extends ChangeNotifier {
     if (_cancelRequested) throw const ScanCancelled();
   }
 
-  /// Cancels the active scan. Completed pages stay.
-  Future<void> cancel() async {
+  /// Cancels the active scan. Completed pages stay. The partial page is
+  /// discarded by the scan call itself.
+  ///
+  /// With [bound], the wait for `CancelJob` ends after that time. The
+  /// transfer is already aborted by then.
+  Future<void> cancel({Duration? bound}) async {
     if (_phase != SessionPhase.scanning) return;
     _cancelRequested = true;
     _setStatus('Cancelling the scan.');
     try {
-      await _client?.cancel();
+      final done = _client?.cancel();
+      if (done != null) await (bound == null ? done : done.timeout(bound));
     } on Exception {
-      // The scan call reports the outcome.
+      // The scan call reports the outcome; a late CancelJob is best effort.
     }
+  }
+
+  /// Stops an active scan because the app leaves the foreground (iOS can
+  /// suspend it). Aborts the transfer and tries `CancelJob` for a short time.
+  Future<void> stopForBackground() {
+    if (_phase != SessionPhase.scanning) return Future.value();
+    _stoppedInBackground = true;
+    return cancel(bound: backgroundCancelBound);
   }
 
   /// Builds the PDF from the completed pages and exports it.
@@ -261,6 +343,8 @@ class ScanSession extends ChangeNotifier {
     if (_phase != SessionPhase.ready || _pages.isEmpty) return;
     _phase = SessionPhase.saving;
     _fileOperation = true;
+    _retry = null;
+    unawaited(_acquireWakelock());
     _setStatus('Building the PDF.');
     Directory? dir;
     File? pdf;
@@ -301,6 +385,7 @@ class ScanSession extends ChangeNotifier {
         );
       }
     } finally {
+      unawaited(_releaseWakelock());
       _deleteQuietly(pdf);
       _endFileOperation(dir);
     }
@@ -338,6 +423,22 @@ class ScanSession extends ChangeNotifier {
       _deleteQuietly(dir);
       _deleteQuietly(_dir);
       _dir = null;
+    }
+  }
+
+  Future<void> _acquireWakelock() async {
+    try {
+      await _deps.wakelock.acquire();
+    } on Object {
+      // The screen may lock; the scan still works.
+    }
+  }
+
+  Future<void> _releaseWakelock() async {
+    try {
+      await _deps.wakelock.release();
+    } on Object {
+      // Nothing more to release.
     }
   }
 
@@ -389,6 +490,9 @@ void _deleteQuietly(FileSystemEntity? entity) {
     // Ignore: the operating system clears temporary storage.
   }
 }
+
+/// The action that [ScanSession.retry] repeats.
+enum _Retry { connect, scan }
 
 /// Thrown inside an operation when the session was disposed under it.
 class _SessionDisposed implements Exception {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../document/document.dart';
@@ -5,15 +7,18 @@ import 'scan_session.dart';
 
 /// The single screen: address, settings, page count, and actions.
 class ScanScreen extends StatefulWidget {
-  const ScanScreen({super.key, required this.session});
+  const ScanScreen({super.key, required this.session, this.doneKey});
 
   final ScanSession session;
+
+  /// Key of the Done button. The share sheet anchors to its render box.
+  final GlobalKey? doneKey;
 
   @override
   State<ScanScreen> createState() => _ScanScreenState();
 }
 
-class _ScanScreenState extends State<ScanScreen> {
+class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   final _address = TextEditingController();
 
   ScanSession get _s => widget.session;
@@ -21,6 +26,7 @@ class _ScanScreenState extends State<ScanScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _s.restoreAddress().then((_) {
       if (mounted && _address.text.isEmpty) _address.text = _s.address;
     });
@@ -28,8 +34,14 @@ class _ScanScreenState extends State<ScanScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _address.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) unawaited(_s.stopForBackground());
   }
 
   @override
@@ -112,7 +124,7 @@ class _ScanScreenState extends State<ScanScreen> {
               initialValue: _s.resolution,
               decoration: const InputDecoration(labelText: 'Resolution'),
               items: [
-                for (final r in caps.resolutions)
+                for (final r in _s.resolutions)
                   DropdownMenuItem(value: r, child: Text('$r DPI')),
               ],
               onChanged: locked ? null : (v) => _s.setResolution(v!),
@@ -120,6 +132,14 @@ class _ScanScreenState extends State<ScanScreen> {
           ),
         ],
       ),
+      if (_s.slowScanHint)
+        const Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: Text(
+            'Color at 600 dpi takes about 5 minutes per page.',
+            key: Key('slowHint'),
+          ),
+        ),
       const SizedBox(height: 8),
       Text(
         'Scan area limit: ${_inches(caps.maxWidth)} x '
@@ -195,9 +215,16 @@ class _ScanScreenState extends State<ScanScreen> {
           child: const Text('Cancel'),
         ),
         FilledButton.tonal(
+          key: widget.doneKey,
           onPressed: ready && hasPages ? _s.done : null,
           child: const Text('Done'),
         ),
+        if (_s.canRetry)
+          FilledButton.tonal(
+            key: const Key('retry'),
+            onPressed: _s.retry,
+            child: const Text('Retry'),
+          ),
         TextButton(
           onPressed: ready && hasPages ? _s.discard : null,
           child: const Text('Discard'),

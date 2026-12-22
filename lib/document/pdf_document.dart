@@ -238,8 +238,11 @@ img.Image _decodeRaw(Uint8List b, ScannedPage p) {
   return out;
 }
 
+/// The largest page the app decodes, in pixels.
+const maxPagePixels = 100000000;
+
 void _guard(int w, int h) {
-  if (w * h > 100000000) {
+  if (w * h > maxPagePixels) {
     throw ImageDecodeException('image exceeds 100 megapixels');
   }
 }

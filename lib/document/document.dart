@@ -4,4 +4,5 @@ export 'pdf_document.dart'
         ProcessedPage,
         TonalAdjustment,
         buildPdf,
+        maxPagePixels,
         processPage;

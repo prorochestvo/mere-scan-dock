@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/painting.dart';
+import 'package:share_plus/share_plus.dart';
 
 /// The result of an export.
 sealed class ExportResult {
@@ -53,6 +55,39 @@ class SaveDialogExporter implements PdfExporter {
       ],
     );
     return location?.path;
+  }
+}
+
+/// Shares through the system share sheet (iOS).
+///
+/// The share call returns when the sheet closes. The session keeps the PDF
+/// until then and deletes it afterwards.
+class ShareSheetExporter implements PdfExporter {
+  /// [origin] returns the global rectangle that anchors the sheet on iPad
+  /// (the Done button). [share] defaults to the `share_plus` plugin.
+  ShareSheetExporter({
+    Rect? Function()? origin,
+    Future<ShareResult> Function(ShareParams params)? share,
+  }) : _origin = origin ?? _noOrigin,
+       _share = share ?? ((params) => SharePlus.instance.share(params));
+
+  final Rect? Function() _origin;
+  final Future<ShareResult> Function(ShareParams params) _share;
+
+  static Rect? _noOrigin() => null;
+
+  @override
+  Future<ExportResult> export(File pdf, {required String suggestedName}) async {
+    final result = await _share(
+      ShareParams(
+        files: [XFile(pdf.path, mimeType: 'application/pdf')],
+        fileNameOverrides: [suggestedName],
+        sharePositionOrigin: _origin(),
+      ),
+    );
+    return result.status == ShareResultStatus.dismissed
+        ? const ExportDismissed()
+        : const ExportDone();
   }
 }
 
