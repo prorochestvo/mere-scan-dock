@@ -123,3 +123,66 @@ class GatedClient extends WsdClient {
     return page;
   }
 }
+
+/// A directory whose `createTemp` waits for [gate] when it is set. Children
+/// it creates share the same gate holder.
+class GatedDirectory implements Directory {
+  GatedDirectory(this.inner, this.holder);
+  final Directory inner;
+  final GateHolder holder;
+
+  @override
+  String get path => inner.path;
+
+  @override
+  Uri get uri => inner.uri;
+
+  @override
+  Future<Directory> createTemp([String? prefix]) async {
+    final gate = holder.gate;
+    if (gate != null) {
+      holder.waiting.complete();
+      await gate;
+    }
+    return GatedDirectory(await inner.createTemp(prefix), holder);
+  }
+
+  @override
+  Future<bool> exists() => inner.exists();
+
+  @override
+  bool existsSync() => inner.existsSync();
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) =>
+      inner.delete(recursive: recursive);
+
+  @override
+  void deleteSync({bool recursive = false}) =>
+      inner.deleteSync(recursive: recursive);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// The gate shared by a tree of [GatedDirectory] objects.
+class GateHolder {
+  Future<void>? gate;
+  final waiting = Completer<void>();
+}
+
+/// A client that counts `scanPage` calls.
+class CountingClient extends WsdClient {
+  CountingClient(super.endpoint) : super(busyRetryDelays: const []);
+  int scans = 0;
+
+  @override
+  Future<ScannedPage?> scanPage(
+    ScanSettings settings, {
+    required String jobName,
+    required Directory tempDir,
+  }) {
+    scans++;
+    return super.scanPage(settings, jobName: jobName, tempDir: tempDir);
+  }
+}

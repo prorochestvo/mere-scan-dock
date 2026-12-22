@@ -161,26 +161,43 @@ Future<void> main(List<String> args) async {
 
   await step('6 busy: second CreateScanJob while one is open', () async {
     final c = client(endpoint, '6-busy');
+    final other = WsdClient(endpoint, busyRetryDelays: const []);
+    final tmp = Directory('${out.path}/6-busy.tmp')..createSync();
+    final open = <ScanJob>[];
+    late ScanSettings s;
     try {
       final caps = await c.getScannerElements();
-      final s = ScanSettings.defaults(caps);
+      s = ScanSettings.defaults(caps);
       final first = await c.createScanJob(s, jobName: '6-first');
+      open.add(first);
       note('first job ${first.jobId}');
       try {
-        final second = await WsdClient(
-          endpoint,
-          busyRetryDelays: const [],
-        ).createScanJob(s, jobName: '6-second');
+        final second = await other.createScanJob(s, jobName: '6-second');
+        open.add(second);
         note('second job accepted: ${second.jobId}');
       } on ScanFailure catch (e) {
         note('second job: ${e.runtimeType}: $e');
       }
       note('status=${await c.getScannerStatus()}');
     } finally {
+      // A job that is never retrieved stays open on the scanner, so drain
+      // every job this step opened before the next step runs.
+      for (final job in open) {
+        try {
+          final page = await c.retrieveImage(
+            job,
+            s,
+            documentName: '6-drain',
+            tempDir: tmp,
+          );
+          note('drained job ${job.jobId}: ${page == null ? 'no image' : 'ok'}');
+        } on Object catch (e) {
+          note('drain of job ${job.jobId} failed: $e');
+        }
+      }
+      other.close();
       c.close();
     }
-    // Let the scanner finish or drop the open job before the next step.
-    await Future<void>.delayed(const Duration(seconds: 30));
   });
 
   await step('7 cancel mid-transfer, then scan again', () async {

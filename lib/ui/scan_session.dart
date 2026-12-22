@@ -11,13 +11,14 @@ import 'address_store.dart';
 import 'export.dart';
 import 'messages.dart';
 
-/// What the session does now. Only `ready` accepts a new action.
+/// What the session does now. Scan, Done and Discard run only in `ready`;
+/// Cancel runs only in `scanning`; Connect runs when no operation is busy.
 enum SessionPhase { disconnected, connecting, ready, scanning, saving }
 
-/// Creates the client for a confirmed endpoint. Tests replace it.
+/// Creates the client for a confirmed endpoint.
 typedef ClientFactory = WsdClient Function(Uri endpoint, WsdTrace? trace);
 
-/// Turns a scanned page into a stored page. Tests replace it.
+/// Turns a scanned page into a stored page.
 typedef PageProcessor =
     Future<ProcessedPage> Function(
       ScannedPage page, {

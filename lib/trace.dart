@@ -20,7 +20,7 @@ class DebugTrace {
   /// Opens a new trace file, or returns null in a release build.
   ///
   /// A release build never traces; [enabled] can only switch tracing off.
-  /// [directory] and [enabled] exist for tests.
+  /// [directory] overrides the application support directory.
   static Future<DebugTrace?> open({Directory? directory, bool? enabled}) async {
     if (kReleaseMode || enabled == false) return null;
     final base = directory ?? await getApplicationSupportDirectory();

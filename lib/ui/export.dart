@@ -31,7 +31,7 @@ abstract interface class PdfExporter {
 
 /// Saves through the system save dialog (macOS).
 class SaveDialogExporter implements PdfExporter {
-  /// [pickPath] returns the chosen path or null; tests replace it.
+  /// [pickPath] returns the chosen path or null when the user dismisses it.
   SaveDialogExporter({Future<String?> Function(String suggestedName)? pickPath})
     : _pickPath = pickPath ?? _showSaveDialog;
 
@@ -56,7 +56,7 @@ class SaveDialogExporter implements PdfExporter {
   }
 }
 
-/// Copies [from] to the path [to]. The seam lets tests fail a copy midway.
+/// Copies [from] to the path [to].
 typedef CopyStep = Future<void> Function(File from, String to);
 
 Future<void> _plainCopy(File from, String to) async {
@@ -64,14 +64,17 @@ Future<void> _plainCopy(File from, String to) async {
 }
 
 /// Copies [source] to [destination] through a unique staging file and a
-/// rename, so a failure leaves any existing file at [destination] unchanged.
+/// rename. On the staging path a failure leaves any existing file at
+/// [destination] unchanged.
 ///
 /// The staging file is `<destination>.<random>.part`, created exclusively;
 /// only that file is deleted on failure. The macOS sandbox grants access to
 /// the chosen file only. When staging is denied (EPERM, EACCES), the copy goes
 /// straight to [destination]. An existing [destination] is first saved to a
 /// backup directory under [backupRoot] (default: the system temporary
-/// directory) and restored when the direct copy fails.
+/// directory) and restored when the direct copy fails. If that restore also
+/// fails, [destination] can hold partial data; the backup is kept and the
+/// thrown [FileSystemException] names its path.
 Future<void> savePdfAtomically(
   File source,
   String destination, {

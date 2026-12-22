@@ -6,7 +6,7 @@ abstract interface class AddressStore {
   Future<void> save(String address);
 }
 
-/// Stores the address with `shared_preferences`, as the plan names.
+/// Stores the address with `shared_preferences`.
 class PreferencesAddressStore implements AddressStore {
   static const _key = 'scanner_address';
 

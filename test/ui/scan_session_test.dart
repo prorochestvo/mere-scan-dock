@@ -298,6 +298,30 @@ void main() {
       expect(fake.requestsFor('CreateScanJob'), isEmpty);
     });
 
+    test(
+      'dispose while a later page temp dir is pending starts no scan',
+      () async {
+        final holder = GateHolder();
+        CountingClient? client;
+        final s = SessionHarness(
+          root,
+          tempRoot: () async => GatedDirectory(root, holder),
+          clientFactory: (e, t) => client = CountingClient(e),
+        );
+        await s.session.connect(address());
+        await s.session.scanNextPage();
+        expect(client!.scans, 1);
+        final gate = Completer<void>();
+        holder.gate = gate.future;
+        final scan = s.session.scanNextPage();
+        await holder.waiting.future;
+        s.session.dispose();
+        gate.complete();
+        await scan;
+        expect(client!.scans, 1);
+      },
+    );
+
     test('dispose after scanPage returned skips processing', () async {
       final gate = Completer<void>();
       var processed = 0;
