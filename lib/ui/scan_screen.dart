@@ -222,7 +222,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
         if (_s.canRetry)
           FilledButton.tonal(
             key: const Key('retry'),
-            onPressed: _s.retry,
+            onPressed: () => _s.retry(address: _address.text),
             child: const Text('Retry'),
           ),
         TextButton(

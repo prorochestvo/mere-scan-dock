@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:merescandock/document/document.dart';
 import 'package:merescandock/ui/app.dart';
 import 'package:merescandock/ui/export.dart';
 import 'package:merescandock/ui/messages.dart';
@@ -27,9 +28,16 @@ ClientFactory _failFirst(Object error) {
 
 /// A client that fails the first [failures] requests with [error].
 class FlakyClient extends WsdClient {
-  FlakyClient(super.endpoint, this.error, {this.failures = 1})
-    : super(busyRetryDelays: const []);
+  FlakyClient(
+    super.endpoint,
+    this.error, {
+    this.failures = 1,
+    this.asUnknownJob = false,
+  }) : super(busyRetryDelays: const []);
   final Object error;
+
+  /// Wraps a scan failure like `createScanJob` does for a failed connect.
+  final bool asUnknownJob;
   int failures;
 
   @override
@@ -49,7 +57,8 @@ class FlakyClient extends WsdClient {
   }) async {
     if (failures > 0) {
       failures--;
-      throw ScanTransportFailure(error);
+      final failure = ScanTransportFailure(error);
+      throw asUnknownJob ? UnknownJobOutcome(failure) : failure;
     }
     return super.scanPage(settings, jobName: jobName, tempDir: tempDir);
   }
@@ -119,6 +128,46 @@ void main() {
       expect(h.session.canRetry, isFalse);
     });
 
+    test('a failed CreateScanJob connect maps to the permission text', () {
+      for (final code in [65, 51]) {
+        final error = UnknownJobOutcome(ScanTransportFailure(_socket(code)));
+        expect(isLocalNetworkDenied(error), isTrue);
+        expect(describeError(error), localNetworkDeniedMessage);
+      }
+      expect(
+        isLocalNetworkDenied(
+          UnknownJobOutcome(ScanTransportFailure(_socket(61))),
+        ),
+        isFalse,
+      );
+    });
+
+    test('a scan that failed in CreateScanJob keeps a Retry', () async {
+      final h = SessionHarness(
+        root,
+        clientFactory: (e, t) =>
+            FlakyClient(e, _socket(65), failures: 0, asUnknownJob: true),
+      );
+      addTearDown(h.session.dispose);
+      await h.session.connect(address());
+      (h.session.clientForTest as FlakyClient).failures = 1;
+      await h.session.scanNextPage();
+      expect(h.session.status, localNetworkDeniedMessage);
+      expect(h.session.canRetry, isTrue);
+      await h.session.retry();
+      expect(h.session.pageCount, 1, reason: h.session.status);
+    });
+
+    test('a connect retry uses the address that is passed', () async {
+      final h = SessionHarness(root, clientFactory: _failFirst(_socket(65)));
+      addTearDown(h.session.dispose);
+      await h.session.connect('127.0.0.1:1');
+      expect(h.session.canRetry, isTrue);
+      await h.session.retry(address: address());
+      expect(h.session.address, address());
+      expect(h.session.phase, SessionPhase.ready, reason: h.session.status);
+    });
+
     test('a scan keeps a Retry that scans again', () async {
       final h = SessionHarness(
         root,
@@ -148,6 +197,18 @@ void main() {
       expect(usableResolutions(caps), [150, 300, 600]);
     });
 
+    test('rounds page pixels up before the cap check', () {
+      // 7650 x 13071.6 px: the rounded-down page fits, the real one does not.
+      const caps = ScannerCapabilities(
+        formats: ['jfif'],
+        colorModes: ['RGB24'],
+        resolutions: [300, 900],
+        maxWidth: 8500,
+        maxHeight: 14524,
+      );
+      expect(usableResolutions(caps), [300]);
+    });
+
     test('keeps the lowest resolution when none fits', () {
       const caps = ScannerCapabilities(
         formats: ['jfif'],
@@ -171,6 +232,24 @@ void main() {
       expect(h.session.slowScanHint, isTrue);
       h.session.setColorMode('Grayscale8');
       expect(h.session.slowScanHint, isFalse);
+    });
+  });
+
+  group('share anchor', () {
+    const window = Size(800, 600);
+    const centre = Rect.fromLTWH(399.5, 299.5, 1, 1);
+
+    test('keeps a button that lies inside the window', () {
+      const button = Rect.fromLTWH(10, 20, 80, 40);
+      expect(shareAnchor(button, window), button);
+    });
+
+    test('falls back for a null, empty or off-screen button', () {
+      expect(shareAnchor(null, window), centre);
+      expect(shareAnchor(Rect.zero, window), centre);
+      expect(shareAnchor(const Rect.fromLTWH(10, 700, 80, 40), window), centre);
+      expect(shareAnchor(const Rect.fromLTWH(760, 20, 80, 40), window), centre);
+      expect(shareAnchor(const Rect.fromLTWH(10, -30, 80, 40), window), centre);
     });
   });
 
@@ -274,10 +353,51 @@ void main() {
       fake.responseDelay = const Duration(seconds: 30);
       final watch = Stopwatch()..start();
       await h.session.cancel(bound: const Duration(milliseconds: 100));
-      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
       await scan;
+      // The scan call, and so the wakelock release, ends within the bound
+      // and not after the 5 s CancelJob timeout.
+      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
       expect(h.session.phase, SessionPhase.ready);
     });
+
+    test(
+      'a page in processing is kept when the app goes to background',
+      () async {
+        final started = Completer<void>();
+        final gate = Completer<void>();
+        final h = SessionHarness(
+          root,
+          pageProcessor:
+              (
+                page, {
+                required directory,
+                required index,
+                tonal = const TonalAdjustment(),
+              }) async {
+                final processed = await processPage(
+                  page,
+                  directory: directory,
+                  index: index,
+                  tonal: tonal,
+                );
+                started.complete();
+                await gate.future;
+                return processed;
+              },
+        );
+        addTearDown(h.session.dispose);
+        await h.session.connect(address());
+        final scan = h.session.scanNextPage();
+        await started.future;
+        await h.session.stopForBackground();
+        gate.complete();
+        await scan;
+        expect(h.session.pageCount, 1, reason: h.session.status);
+        expect(h.session.statusIsError, isFalse);
+        expect(fake.requestsFor('CancelJob'), isEmpty);
+      },
+    );
   });
 
   group('share exporter', () {
@@ -403,6 +523,15 @@ void main() {
       await t.tap(find.byKey(const Key('retry')));
       await until(t, () => t.any(find.byKey(const Key('areaLimit'))));
       expect(find.byKey(const Key('retry')), findsNothing);
+    });
+
+    testWidgets('Retry connects with the edited address', (t) async {
+      await pump(t, clientFactory: _failFirst(_socket(65)));
+      await t.enterText(find.byKey(const Key('address')), '127.0.0.1:1');
+      await t.tap(find.byKey(const Key('retry')));
+      // The old address would connect; the edited one is refused.
+      await until(t, () => status(t).contains('Cannot reach the scanner'));
+      expect(find.byKey(const Key('areaLimit')), findsNothing);
     });
 
     testWidgets('pausing the app stops the scan', (t) async {

@@ -400,7 +400,7 @@ class WsdClient {
     try {
       final job = await createScanJob(settings, jobName: jobName);
       if (_cancelRequested) {
-        await (_cancelling ??= _sendCancelJob(job.jobId));
+        await (_cancelling ??= _sendCancelJob(job.jobId, timeouts.cancel));
         throw const ScanCancelled();
       }
       try {
@@ -414,7 +414,7 @@ class WsdClient {
         // A failed transfer leaves the job active on the scanner, and the
         // next job would get ServerErrorNotAcceptingJobs. Cancel it.
         if (e is! ScanCancelled && e is! JobNotFound) {
-          await (_cancelling ??= _sendCancelJob(job.jobId));
+          await (_cancelling ??= _sendCancelJob(job.jobId, timeouts.cancel));
         }
         rethrow;
       }
@@ -433,17 +433,20 @@ class WsdClient {
   /// Aborts the active request and cancels the job when its id is known.
   ///
   /// The cancelled call throws [ScanCancelled]. Does nothing when idle.
-  Future<void> cancel() async {
+  /// [timeout] replaces `timeouts.cancel` for the `CancelJob` request.
+  Future<void> cancel({Duration? timeout}) async {
     final inflight = _inflight;
     if (!_pageActive && inflight == null) return;
     _cancelRequested = true;
     if (!_cancelSignal.isCompleted) _cancelSignal.complete();
     if (inflight != null && !inflight.isCompleted) inflight.complete();
     final id = _activeJobId;
-    if (id != null) await (_cancelling ??= _sendCancelJob(id));
+    if (id != null) {
+      await (_cancelling ??= _sendCancelJob(id, timeout ?? timeouts.cancel));
+    }
   }
 
-  Future<void> _sendCancelJob(String jobId) async {
+  Future<void> _sendCancelJob(String jobId, Duration timeout) async {
     final abort = Completer<void>();
     try {
       final envelope = buildEnvelope(
@@ -464,7 +467,7 @@ class WsdClient {
       final (code, bytes) = await () async {
         final res = await _client.send(req);
         return (res.statusCode, await _readLimited(res.stream));
-      }().timeout(timeouts.cancel);
+      }().timeout(timeout);
       _emit(
         'response CancelJob',
         'status=$code\n${utf8.decode(bytes, allowMalformed: true)}',

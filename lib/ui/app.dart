@@ -7,12 +7,37 @@ import 'export.dart';
 import 'scan_screen.dart';
 import 'scan_session.dart';
 
-/// The global rectangle of the widget with [key], or null when it is not laid
-/// out. The share sheet needs it on iPad.
+/// The share sheet anchor on iPad: [button] when it is non-empty and lies
+/// inside [window]; otherwise a small rectangle at the centre of [window],
+/// because the sheet rejects an empty or off-screen anchor.
+Rect shareAnchor(Rect? button, Size window) {
+  if (button != null &&
+      !button.isEmpty &&
+      (Offset.zero & window).contains(button.topLeft) &&
+      (Offset.zero & window).contains(button.bottomRight)) {
+    return button;
+  }
+  return Rect.fromCenter(
+    center: Offset(window.width / 2, window.height / 2),
+    width: 1,
+    height: 1,
+  );
+}
+
+/// The share sheet anchor for the widget with [key], or null when no window
+/// is known.
 Rect? globalRectOf(GlobalKey key) {
-  final box = key.currentContext?.findRenderObject();
-  if (box is! RenderBox || !box.attached || !box.hasSize) return null;
-  return box.localToGlobal(Offset.zero) & box.size;
+  final context = key.currentContext;
+  if (context == null) return null;
+  final view = View.maybeOf(context);
+  if (view == null) return null;
+  final window = view.physicalSize / view.devicePixelRatio;
+  final box = context.findRenderObject();
+  Rect? button;
+  if (box is RenderBox && box.attached && box.hasSize) {
+    button = box.localToGlobal(Offset.zero) & box.size;
+  }
+  return shareAnchor(button, window);
 }
 
 /// The application. [dependencies] default to the macOS platform parts.

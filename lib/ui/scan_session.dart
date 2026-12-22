@@ -27,7 +27,8 @@ const backgroundCancelBound = Duration(seconds: 2);
 List<int> usableResolutions(ScannerCapabilities caps) {
   final fits = [
     for (final r in caps.resolutions)
-      if ((caps.maxWidth * r ~/ 1000) * (caps.maxHeight * r ~/ 1000) <=
+      if (((caps.maxWidth * r + 999) ~/ 1000) *
+              ((caps.maxHeight * r + 999) ~/ 1000) <=
           maxPagePixels)
         r,
   ];
@@ -103,6 +104,9 @@ class ScanSession extends ChangeNotifier {
   /// Set by [cancel]; covers the whole page operation, not only the request.
   bool _cancelRequested = false;
 
+  /// True from the end of the transfer until the page is stored.
+  bool _processing = false;
+
   /// True when the current cancel came from the app leaving the foreground.
   bool _stoppedInBackground = false;
 
@@ -135,11 +139,14 @@ class ScanSession extends ChangeNotifier {
   bool get canRetry => _retry != null && !busy;
 
   /// Repeats the action that failed with a local network error.
-  Future<void> retry() {
+  ///
+  /// A connect retry uses [address] when given: the user may have edited the
+  /// field since the failure.
+  Future<void> retry({String? address}) {
     final action = _retry;
     if (busy || action == null) return Future.value();
     return switch (action) {
-      _Retry.connect => connect(_address),
+      _Retry.connect => connect(address ?? _address),
       _Retry.scan => scanNextPage(),
     };
   }
@@ -240,6 +247,7 @@ class ScanSession extends ChangeNotifier {
     _fileOperation = true;
     _cancelRequested = false;
     _stoppedInBackground = false;
+    _processing = false;
     _retry = null;
     unawaited(_acquireWakelock());
     _setStatus(
@@ -268,6 +276,7 @@ class ScanSession extends ChangeNotifier {
       if (page == null) {
         throw WsdProtocolException('the scanner returned no image');
       }
+      _processing = true;
       _checkNotCancelled();
       _status = 'Processing the page.';
       _notify();
@@ -301,6 +310,7 @@ class ScanSession extends ChangeNotifier {
         );
       }
     } finally {
+      _processing = false;
       unawaited(_releaseWakelock());
       _deleteQuietly(rawDir);
       if (!published) _deleteQuietly(processed?.file);
@@ -316,15 +326,14 @@ class ScanSession extends ChangeNotifier {
   /// Cancels the active scan. Completed pages stay. The partial page is
   /// discarded by the scan call itself.
   ///
-  /// With [bound], the wait for `CancelJob` ends after that time. The
-  /// transfer is already aborted by then.
+  /// With [bound], `CancelJob` gets at most that time. The transfer is
+  /// already aborted by then.
   Future<void> cancel({Duration? bound}) async {
     if (_phase != SessionPhase.scanning) return;
     _cancelRequested = true;
     _setStatus('Cancelling the scan.');
     try {
-      final done = _client?.cancel();
-      if (done != null) await (bound == null ? done : done.timeout(bound));
+      await _client?.cancel(timeout: bound);
     } on Exception {
       // The scan call reports the outcome; a late CancelJob is best effort.
     }
@@ -332,8 +341,9 @@ class ScanSession extends ChangeNotifier {
 
   /// Stops an active scan because the app leaves the foreground (iOS can
   /// suspend it). Aborts the transfer and tries `CancelJob` for a short time.
+  /// A page whose transfer has finished is processed and kept.
   Future<void> stopForBackground() {
-    if (_phase != SessionPhase.scanning) return Future.value();
+    if (_phase != SessionPhase.scanning || _processing) return Future.value();
     _stoppedInBackground = true;
     return cancel(bound: backgroundCancelBound);
   }

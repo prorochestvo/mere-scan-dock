@@ -43,7 +43,11 @@ const localNetworkDeniedMessage =
 /// `ENETUNREACH` (51), the codes that macOS and iOS return while the
 /// local network permission is denied or its prompt is open.
 bool isLocalNetworkDenied(Object error) {
-  final cause = error is ScanTransportFailure ? error.cause : error;
+  var cause = error;
+  // A failed CreateScanJob connect arrives as UnknownJobOutcome wrapping the
+  // transport failure; the request never reached the host.
+  if (cause is UnknownJobOutcome) cause = cause.cause;
+  if (cause is ScanTransportFailure) cause = cause.cause;
   if (cause is! SocketException) return false;
   final code = cause.osError?.errorCode;
   return code == 65 || code == 51;
