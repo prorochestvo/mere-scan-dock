@@ -172,6 +172,12 @@ class GatedDirectory implements Directory {
   }
 
   @override
+  Future<Directory> create({bool recursive = false}) async {
+    await inner.create(recursive: recursive);
+    return this;
+  }
+
+  @override
   Future<bool> exists() => inner.exists();
 
   @override

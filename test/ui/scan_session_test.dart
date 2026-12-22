@@ -192,6 +192,16 @@ void main() {
     s.session.dispose();
   });
 
+  test('a temporary root that does not exist yet is created', () async {
+    // On macOS, path_provider returns Caches/<bundle id> without creating it.
+    final missing = Directory('${root.path}/not-created/yet');
+    final local = SessionHarness(root, tempRoot: () async => missing);
+    addTearDown(local.session.dispose);
+    await local.session.connect(address());
+    await local.session.scanNextPage();
+    expect(local.session.pageCount, 1, reason: local.session.status);
+  });
+
   group('cancel and dispose', () {
     test('cancel while the temp dir is created starts no scan', () async {
       final gate = Completer<void>();

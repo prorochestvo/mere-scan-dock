@@ -414,7 +414,9 @@ class ScanSession extends ChangeNotifier {
   Future<Directory> _sessionDir() async {
     final existing = _dir;
     if (existing != null) return existing;
-    final created = await (await _deps.tempRoot()).createTemp('merescandock-');
+    // On macOS, path_provider names a Caches subdirectory that may not exist.
+    final root = await (await _deps.tempRoot()).create(recursive: true);
+    final created = await root.createTemp('merescandock-');
     if (_disposed) {
       _deleteQuietly(created);
       throw const _SessionDisposed();
