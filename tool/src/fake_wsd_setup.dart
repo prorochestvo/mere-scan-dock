@@ -28,7 +28,7 @@ Future<FakeScanner> startFakeWsd({
     ..pageImage = switch (format) {
       'jpeg' => syntheticJpeg,
       'raw' => syntheticDib,
-      _ => syntheticBmp,
+      _ => (int page) => syntheticBmp(page, colorMode: fake.colorMode),
     };
   if (busyFirst > 0) {
     fake

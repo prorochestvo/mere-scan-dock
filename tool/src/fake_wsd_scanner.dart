@@ -39,6 +39,9 @@ class FakeScanner {
   /// Closes the connection after this many body bytes.
   int? truncateAt;
 
+  /// Paces the RetrieveImage body to this many bytes per second.
+  int? bytesPerSecond;
+
   /// Stops sending after this many body bytes and keeps the connection open.
   int? stallAt;
   final stalled = Completer<void>();
@@ -60,7 +63,15 @@ class FakeScanner {
   /// Ends the job with `ClientErrorNoImagesAvailable` after this many images.
   /// A new CreateScanJob starts the count again.
   int? maxPages;
-  int _pagesSent = 0;
+
+  /// Open jobs by id, with the number of images sent for each. A cancelled
+  /// job leaves the map, like on the HP M125nw. A second CreateScanJob opens
+  /// another job at once (the HP queues it and sends no busy fault).
+  final _openJobs = <String, int>{};
+  int _nextJobId = 7;
+
+  /// The `ColorProcessing` value of the latest CreateScanJob.
+  String colorMode = 'Grayscale8';
 
   /// Builds the image bytes for the 1-based page number; the default is [jpeg].
   Uint8List Function(int page)? pageImage;
@@ -116,20 +127,24 @@ class FakeScanner {
               : status,
         );
       } else if (body.contains('CreateScanJobRequest')) {
-        await _create(res);
+        await _create(res, body);
         return;
       } else if (body.contains('RetrieveImageRequest')) {
         if (retrieveFaultSubcode != null) {
           res.statusCode = 400;
           _soap(res, fault(retrieveFaultSubcode!));
-        } else if (maxPages != null && _pagesSent >= maxPages!) {
+        } else if (!_openJobs.containsKey(_jobId(body))) {
+          res.statusCode = 400;
+          _soap(res, fault('ClientErrorJobIdNotFound'));
+        } else if (maxPages != null && _openJobs[_jobId(body)]! >= maxPages!) {
           res.statusCode = 400;
           _soap(res, fault('ClientErrorNoImagesAvailable'));
         } else {
-          await _retrieve(res);
+          await _retrieve(res, _jobId(body)!);
           return;
         }
       } else if (body.contains('CancelJobRequest')) {
+        _openJobs.remove(_jobId(body));
         _soap(res, '<sca:CancelJobResponse/>');
       } else {
         res.statusCode = 400;
@@ -140,9 +155,8 @@ class FakeScanner {
     }
   }
 
-  Future<void> _create(HttpResponse res) async {
+  Future<void> _create(HttpResponse res, String body) async {
     final n = requestsFor('CreateScanJob').length;
-    _pagesSent = 0;
     if (createMode == CreateMode.drop) {
       (await res.detachSocket()).destroy();
       return;
@@ -155,10 +169,25 @@ class FakeScanner {
       res.statusCode = createFaultStatus;
       _soap(res, fault(createFaultSubcode!));
     } else {
-      _soap(res, _createResponse);
+      final id = '${_nextJobId++}';
+      _openJobs[id] = 0;
+      colorMode =
+          RegExp(
+            r'<sca:ColorProcessing>([^<]*)</sca:ColorProcessing>',
+          ).firstMatch(body)?.group(1) ??
+          colorMode;
+      _soap(
+        res,
+        _createResponse
+            .replaceFirst('<sca:JobId>7<', '<sca:JobId>$id<')
+            .replaceFirst('token-7', 'token-$id'),
+      );
     }
     await res.close();
   }
+
+  static String? _jobId(String body) =>
+      RegExp(r'<sca:JobId>([^<]*)</sca:JobId>').firstMatch(body)?.group(1);
 
   String get _capabilities => imageFormat == 'jfif'
       ? capabilities
@@ -211,7 +240,7 @@ class FakeScanner {
         .takeBytes();
   }
 
-  Future<void> _retrieve(HttpResponse res) async {
+  Future<void> _retrieve(HttpResponse res, String jobId) async {
     const boundary = 'uuid:00000000-0000-4000-8000-000000000001';
     res.headers.set(
       'content-type',
@@ -219,7 +248,7 @@ class FakeScanner {
           'boundary="$boundary"; start="<root@example.invalid>"; '
           'start-info="application/soap+xml"',
     );
-    final page = ++_pagesSent;
+    final page = _openJobs[jobId] = _openJobs[jobId]! + 1;
     final data = _mtom(pageImage?.call(page) ?? jpeg);
     if (truncateAt != null && stallAt == null) {
       // Announce the full length, send part of it, and drop the connection.
@@ -235,7 +264,8 @@ class FakeScanner {
       socket.destroy();
       return;
     }
-    final step = chunkSize ?? data.length;
+    final rate = bytesPerSecond;
+    final step = chunkSize ?? (rate == null ? data.length : 16 * 1024);
     var sent = 0;
     while (sent < data.length) {
       var end = (sent + step).clamp(0, data.length);
@@ -251,7 +281,12 @@ class FakeScanner {
         await res.done.then<void>((_) {}, onError: (_) {});
         return;
       }
-      if (chunkDelay > Duration.zero) await Future<void>.delayed(chunkDelay);
+      final wait = rate == null
+          ? chunkDelay
+          : Duration(
+              microseconds: step * Duration.microsecondsPerSecond ~/ rate,
+            );
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
     }
     await res.close();
   }
