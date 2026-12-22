@@ -8,21 +8,13 @@ abstract interface class ScreenWakelock {
   Future<void> release();
 }
 
-/// Uses the `wakelock_plus` plugin. A plugin failure never breaks a scan.
+/// Uses the `wakelock_plus` plugin.
 class PluginWakelock implements ScreenWakelock {
   const PluginWakelock();
 
   @override
-  Future<void> acquire() => _quietly(WakelockPlus.enable);
+  Future<void> acquire() => WakelockPlus.enable();
 
   @override
-  Future<void> release() => _quietly(WakelockPlus.disable);
-
-  static Future<void> _quietly(Future<void> Function() action) async {
-    try {
-      await action();
-    } on Object {
-      // A screen that locks is not worth failing the scan.
-    }
-  }
+  Future<void> release() => WakelockPlus.disable();
 }

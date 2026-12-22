@@ -36,12 +36,13 @@ String describeError(
 
 /// The text for a probable refusal of local network access.
 const localNetworkDeniedMessage =
-    'Local network access may be denied. Allow it in Settings > Privacy > '
-    'Local Network, then retry.';
+    'Local network access may be denied. Allow it in Settings > Privacy & '
+    'Security > Local Network, then retry.';
 
 /// True when [error] is a socket error with `EHOSTUNREACH` (65) or
-/// `ENETUNREACH` (51), the codes that macOS and iOS return while the
-/// local network permission is denied or its prompt is open.
+/// `ENETUNREACH` (51). macOS and iOS return them while the local network
+/// permission is denied or its prompt is open, and also for a host that
+/// is off or absent.
 bool isLocalNetworkDenied(Object error) {
   var cause = error;
   // A failed CreateScanJob connect arrives as UnknownJobOutcome wrapping the

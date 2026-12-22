@@ -113,10 +113,6 @@ class ScanSession extends ChangeNotifier {
   /// The action that follows a local network error; null otherwise.
   _Retry? _retry;
 
-  /// The current client, for tests.
-  @visibleForTesting
-  WsdClient? get clientForTest => _client;
-
   SessionPhase get phase => _phase;
   String get status => _status;
   bool get statusIsError => _statusIsError;

@@ -102,7 +102,7 @@ void main() {
         expect(describeError(_socket(code)), localNetworkDeniedMessage);
         expect(
           describeError(ScanTransportFailure(_socket(code))),
-          contains('Settings > Privacy > Local Network'),
+          contains('Settings > Privacy & Security > Local Network'),
         );
       }
     });
@@ -143,14 +143,19 @@ void main() {
     });
 
     test('a scan that failed in CreateScanJob keeps a Retry', () async {
+      FlakyClient? client;
       final h = SessionHarness(
         root,
-        clientFactory: (e, t) =>
-            FlakyClient(e, _socket(65), failures: 0, asUnknownJob: true),
+        clientFactory: (e, t) => client = FlakyClient(
+          e,
+          _socket(65),
+          failures: 0,
+          asUnknownJob: true,
+        ),
       );
       addTearDown(h.session.dispose);
       await h.session.connect(address());
-      (h.session.clientForTest as FlakyClient).failures = 1;
+      client!.failures = 1;
       await h.session.scanNextPage();
       expect(h.session.status, localNetworkDeniedMessage);
       expect(h.session.canRetry, isTrue);
@@ -169,13 +174,15 @@ void main() {
     });
 
     test('a scan keeps a Retry that scans again', () async {
+      FlakyClient? client;
       final h = SessionHarness(
         root,
-        clientFactory: (e, t) => FlakyClient(e, _socket(51), failures: 0),
+        clientFactory: (e, t) =>
+            client = FlakyClient(e, _socket(51), failures: 0),
       );
       addTearDown(h.session.dispose);
       await h.session.connect(address());
-      (h.session.clientForTest as FlakyClient).failures = 1;
+      client!.failures = 1;
       await h.session.scanNextPage();
       expect(h.session.status, localNetworkDeniedMessage);
       expect(h.session.canRetry, isTrue);
