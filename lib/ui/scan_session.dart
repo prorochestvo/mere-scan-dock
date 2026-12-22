@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -16,6 +17,15 @@ enum SessionPhase { disconnected, connecting, ready, scanning, saving }
 /// Creates the client for a confirmed endpoint. Tests replace it.
 typedef ClientFactory = WsdClient Function(Uri endpoint, WsdTrace? trace);
 
+/// Turns a scanned page into a stored page. Tests replace it.
+typedef PageProcessor =
+    Future<ProcessedPage> Function(
+      ScannedPage page, {
+      required Directory directory,
+      required int index,
+      TonalAdjustment tonal,
+    });
+
 /// Everything the session takes from the platform.
 class SessionDependencies {
   SessionDependencies({
@@ -24,7 +34,9 @@ class SessionDependencies {
     ClientFactory? clientFactory,
     Future<Directory> Function()? tempRoot,
     Future<DebugTrace?> Function()? openTrace,
-  }) : clientFactory = clientFactory ?? ((e, t) => WsdClient(e, trace: t)),
+    PageProcessor? pageProcessor,
+  }) : pageProcessor = pageProcessor ?? processPage,
+       clientFactory = clientFactory ?? ((e, t) => WsdClient(e, trace: t)),
        tempRoot = tempRoot ?? getTemporaryDirectory,
        openTrace = openTrace ?? DebugTrace.open;
 
@@ -33,6 +45,7 @@ class SessionDependencies {
   final ClientFactory clientFactory;
   final Future<Directory> Function() tempRoot;
   final Future<DebugTrace?> Function() openTrace;
+  final PageProcessor pageProcessor;
 }
 
 /// One document session: a connected scanner and the pages scanned so far.
@@ -60,6 +73,12 @@ class ScanSession extends ChangeNotifier {
   Directory? _dir;
   int _nextIndex = 0;
   bool _disposed = false;
+
+  /// True while a scan or an export owns files under [_dir].
+  bool _fileOperation = false;
+
+  /// Set by [cancel]; covers the whole page operation, not only the request.
+  bool _cancelRequested = false;
 
   SessionPhase get phase => _phase;
   String get status => _status;
@@ -122,7 +141,12 @@ class ScanSession extends ChangeNotifier {
     _setStatus('Connecting to the scanner.');
     _closeClient();
     try {
-      _trace = await _deps.openTrace();
+      try {
+        _trace = await _deps.openTrace();
+      } on Exception {
+        _trace = null; // A missing debug trace must not block the connection.
+      }
+      if (_disposed) return;
       final client = _client = _deps.clientFactory(endpoint, _trace?.call);
       final caps = await client.getScannerElements();
       final defaults = ScanSettings.defaults(caps);
@@ -151,14 +175,20 @@ class ScanSession extends ChangeNotifier {
     final caps = _caps;
     if (_phase != SessionPhase.ready || client == null || caps == null) return;
     _phase = SessionPhase.scanning;
+    _fileOperation = true;
+    _cancelRequested = false;
     _setStatus(
       'Scanning page ${_pages.length + 1}. A large page can take several '
       'minutes.',
     );
+    Directory? dir;
     Directory? rawDir;
+    ProcessedPage? processed;
+    var published = false;
     try {
-      final dir = await _sessionDir();
+      dir = await _sessionDir();
       rawDir = await dir.createTemp('raw-');
+      _checkNotCancelled();
       final settings = ScanSettings.checked(
         caps,
         colorMode: _colorMode,
@@ -169,35 +199,53 @@ class ScanSession extends ChangeNotifier {
         jobName: 'merescandock-${DateTime.now().millisecondsSinceEpoch}',
         tempDir: rawDir,
       );
+      if (_disposed) return;
       if (page == null) {
         throw WsdProtocolException('the scanner returned no image');
       }
+      _checkNotCancelled();
       _status = 'Processing the page.';
       _notify();
-      final processed = await processPage(
+      processed = await _deps.pageProcessor(
         page,
         directory: Directory('${dir.path}/pages'),
         index: _nextIndex++,
         tonal: _tonal,
       );
       if (_disposed) return;
+      _checkNotCancelled();
       _pages.add(processed);
+      published = true;
       _phase = SessionPhase.ready;
       _setStatus(
         '${_pages.length} ${_pages.length == 1 ? 'page' : 'pages'} scanned. '
         'Change the sheet and scan the next page, or tap Done.',
       );
+    } on _SessionDisposed {
+      // The session is gone; the finally block removes the files.
     } on Exception catch (e) {
-      _phase = SessionPhase.ready;
-      _setStatus(describeError(e), error: e is! ScanCancelled);
+      if (!_disposed) {
+        _phase = SessionPhase.ready;
+        _setStatus(
+          describeError(e, context: ErrorContext.scan),
+          error: e is! ScanCancelled,
+        );
+      }
     } finally {
       _deleteQuietly(rawDir);
+      if (!published) _deleteQuietly(processed?.file);
+      _endFileOperation(dir);
     }
+  }
+
+  void _checkNotCancelled() {
+    if (_cancelRequested) throw const ScanCancelled();
   }
 
   /// Cancels the active scan. Completed pages stay.
   Future<void> cancel() async {
     if (_phase != SessionPhase.scanning) return;
+    _cancelRequested = true;
     _setStatus('Cancelling the scan.');
     try {
       await _client?.cancel();
@@ -210,12 +258,17 @@ class ScanSession extends ChangeNotifier {
   Future<void> done() async {
     if (_phase != SessionPhase.ready || _pages.isEmpty) return;
     _phase = SessionPhase.saving;
+    _fileOperation = true;
     _setStatus('Building the PDF.');
+    Directory? dir;
     File? pdf;
     try {
       final bytes = await buildPdf(List.of(_pages));
-      final dir = await _sessionDir();
-      pdf = File('${dir.path}/scan.pdf')..writeAsBytesSync(bytes, flush: true);
+      if (_disposed) return;
+      dir = await _sessionDir();
+      pdf = File('${dir.path}/scan.pdf');
+      await pdf.writeAsBytes(bytes, flush: true);
+      if (_disposed) return;
       _setStatus('Saving the PDF.');
       final result = await _deps.exporter.export(
         pdf,
@@ -234,11 +287,20 @@ class ScanSession extends ChangeNotifier {
           _phase = SessionPhase.ready;
           _setStatus('Saving was cancelled. The pages are kept.');
       }
+    } on _SessionDisposed {
+      // The session is gone; the finally block removes the files.
     } on Exception catch (e) {
-      _phase = SessionPhase.ready;
-      _setStatus('${describeError(e)} The pages are kept.', error: true);
+      if (!_disposed) {
+        _phase = SessionPhase.ready;
+        _setStatus(
+          '${describeError(e, context: ErrorContext.save)} '
+          'The pages are kept.',
+          error: true,
+        );
+      }
     } finally {
       _deleteQuietly(pdf);
+      _endFileOperation(dir);
     }
   }
 
@@ -256,8 +318,26 @@ class ScanSession extends ChangeNotifier {
     _dir = null;
   }
 
-  Future<Directory> _sessionDir() async =>
-      _dir ??= await (await _deps.tempRoot()).createTemp('merescandock-');
+  Future<Directory> _sessionDir() async {
+    final existing = _dir;
+    if (existing != null) return existing;
+    final created = await (await _deps.tempRoot()).createTemp('merescandock-');
+    if (_disposed) {
+      _deleteQuietly(created);
+      throw const _SessionDisposed();
+    }
+    return _dir = created;
+  }
+
+  /// Ends a scan or an export. A disposed session leaves no files behind.
+  void _endFileOperation(Directory? dir) {
+    _fileOperation = false;
+    if (_disposed) {
+      _deleteQuietly(dir);
+      _deleteQuietly(_dir);
+      _dir = null;
+    }
+  }
 
   void _closeClient() {
     _client?.close();
@@ -279,9 +359,21 @@ class ScanSession extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     final client = _client;
-    if (_phase == SessionPhase.scanning) client?.cancel();
-    client?.close();
-    _deleteQuietly(_dir);
+    _client = null;
+    if (client != null) {
+      if (_phase == SessionPhase.scanning) {
+        // Let the bounded CancelJob finish before the client closes.
+        unawaited(
+          client.cancel().catchError((Object _) {}).whenComplete(client.close),
+        );
+      } else {
+        client.close();
+      }
+    }
+    if (!_fileOperation) {
+      _deleteQuietly(_dir);
+      _dir = null;
+    }
     super.dispose();
   }
 }
@@ -294,4 +386,9 @@ void _deleteQuietly(FileSystemEntity? entity) {
   } on FileSystemException {
     // Ignore: the operating system clears temporary storage.
   }
+}
+
+/// Thrown inside an operation when the session was disposed under it.
+class _SessionDisposed implements Exception {
+  const _SessionDisposed();
 }
