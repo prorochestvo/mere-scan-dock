@@ -205,5 +205,25 @@ Future<void> main(List<String> args) async {
     await scanAndSave(endpoint, '7-after-cancel', ScanSettings.defaults);
   });
 
+  await step('8 black and white 300', () {
+    return scanAndSave(
+      endpoint,
+      '8-bw300',
+      (caps) => ScanSettings.checked(
+        caps,
+        colorMode: 'BlackAndWhite1',
+        resolution: 300,
+      ),
+    );
+  });
+
+  await step('9 color 600', () {
+    return scanAndSave(
+      endpoint,
+      '9-color600',
+      (caps) => ScanSettings.checked(caps, colorMode: 'RGB24', resolution: 600),
+    );
+  });
+
   await log.close();
 }
