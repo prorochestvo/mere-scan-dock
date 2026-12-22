@@ -317,7 +317,7 @@ class WsdClient {
     try {
       final job = await createScanJob(settings, jobName: jobName);
       if (_cancelRequested) {
-        await (_cancelling ?? _sendCancelJob(job.jobId));
+        await (_cancelling ??= _sendCancelJob(job.jobId));
         throw const ScanCancelled();
       }
       try {
@@ -331,7 +331,7 @@ class WsdClient {
         // A failed transfer leaves the job active on the scanner, and the
         // next job would get ServerErrorNotAcceptingJobs. Cancel it.
         if (e is! ScanCancelled && e is! JobNotFound) {
-          await _sendCancelJob(job.jobId);
+          await (_cancelling ??= _sendCancelJob(job.jobId));
         }
         rethrow;
       }
@@ -340,6 +340,7 @@ class WsdClient {
       final pending = _cancelling;
       if (pending != null) await pending;
       _cancelling = null;
+      _cancelSignal = Completer<void>();
       _pageActive = false;
       _cancelRequested = false;
       _activeJobId = null;

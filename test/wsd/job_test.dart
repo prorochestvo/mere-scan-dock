@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:merescandock/wsd/wsd.dart';
 
 import 'fake_scanner.dart';
@@ -259,13 +262,18 @@ void main() {
 
   test('a cancel during the busy backoff ends the wait at once', () async {
     fake.createFaultSubcode = 'ServerErrorNotAcceptingJobs';
-    final c = make(busy: const [Duration(seconds: 5)]);
+    // The client traces the status right before it enters the backoff.
+    final probed = Completer<void>();
+    final c = make(
+      busy: const [Duration(seconds: 5)],
+      trace: (event, [_]) {
+        if (event == 'scanner status' && !probed.isCompleted) {
+          probed.complete();
+        }
+      },
+    );
     final done = scan(c);
-    // Wait for the status probe, then for the client to enter the backoff.
-    while (fake.requests.where((r) => r.contains('ScannerStatus')).isEmpty) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await probed.future;
     final watch = Stopwatch()..start();
     final cancelled = expectLater(done, throwsA(isA<ScanCancelled>()));
     await c.cancel();
@@ -360,7 +368,11 @@ void main() {
       fake
         ..chunkSize = 64
         ..chunkDelay = const Duration(milliseconds: 20);
-      final c = make(
+      // The transport ignores the abort, so only the stream deadline can
+      // end the transfer.
+      final c = WsdClient(
+        fake.endpoint,
+        client: _IgnoresAbort(),
         timeouts: const WsdTimeouts(
           inactivity: Duration(seconds: 10),
           transfer: Duration(milliseconds: 300),
@@ -501,4 +513,20 @@ void main() {
       c.close();
     });
   });
+}
+
+/// Sends each request without its abort trigger.
+class _IgnoresAbort extends http.BaseClient {
+  final _inner = IOClient();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    final plain = http.Request(request.method, request.url)
+      ..headers.addAll(request.headers)
+      ..bodyBytes = (request as http.Request).bodyBytes;
+    return _inner.send(plain);
+  }
+
+  @override
+  void close() => _inner.close();
 }
