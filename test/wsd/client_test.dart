@@ -98,6 +98,23 @@ void main() {
       expect(create, contains('<sca:InputSource>Platen<'));
       expect(create, contains('<sca:Format>jfif<'));
       expect(create, isNot(contains('MustHonor')));
+      _inOrder(create, [
+        'sca:Format',
+        'sca:ImagesToTransfer',
+        'sca:InputSize',
+        'sca:InputSource',
+        'sca:MediaSides',
+      ]);
+      _inOrder(create, [
+        'sca:ColorProcessing',
+        'sca:Resolution',
+        'sca:ScanRegion',
+      ]);
+      _inOrder(fake.requests[2], [
+        'sca:DocumentDescription',
+        'sca:JobId',
+        'sca:JobToken',
+      ]);
       expect(fake.requests[2], contains('<sca:JobToken>token-7<'));
     });
 
@@ -111,4 +128,11 @@ void main() {
       client.close();
     });
   });
+}
+
+/// Checks that each element in [tags] occurs in [xml], in the given order.
+void _inOrder(String xml, List<String> tags) {
+  final at = [for (final t in tags) xml.indexOf('<$t')];
+  expect(at, everyElement(isNonNegative), reason: '$tags');
+  expect(at, orderedEquals([...at]..sort()), reason: '$tags');
 }
