@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mere Scan Dock — design sketch v1</title>
+<style>
+  :root {
+    --bg: #ececef; --win: #ffffff; --side: #f5f5f7; --line: #d9d9de; --text: #1d1d1f;
+    --muted: #6e6e73; --accent: #0a84ff; --accent-soft: #e5f0ff; --ok: #30d158; --warn: #ff9f0a;
+    --danger: #ff453a; --radius: 10px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    color: var(--text);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); padding: 28px 32px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 36px 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  p.lead { margin: 0 0 8px; color: var(--muted); max-width: 900px; font-size: 14px; line-height: 1.45; }
+  .notes { font-size: 13px; color: var(--muted); line-height: 1.5; max-width: 980px; }
+  .notes b { color: var(--text); }
+
+  /* ---------- macOS window ---------- */
+  .mac { width: 1180px; height: 740px; background: var(--win); border-radius: 12px; overflow: hidden;
+         box-shadow: 0 20px 60px rgba(0,0,0,.18), 0 0 0 1px rgba(0,0,0,.08); display: flex; flex-direction: column; }
+  .toolbar { height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 14px 0 16px;
+             background: #f6f6f8; border-bottom: 1px solid var(--line); }
+  .lights { display: flex; gap: 8px; margin-right: 10px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .lights i:nth-child(1) { background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+  .title { font-weight: 600; font-size: 14px; }
+  .chip { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; padding: 5px 10px; border-radius: 999px;
+          background: #fff; border: 1px solid var(--line); color: var(--text); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(48,209,88,.18); }
+  .spacer { flex: 1; }
+  .btn { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 7px; border: 1px solid var(--line); background: #fff; color: var(--text); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn.ghost { border-color: transparent; background: transparent; color: var(--accent); }
+  .btn .k { color: var(--muted); font-size: 11px; margin-left: 6px; }
+  .btn.primary .k { color: rgba(255,255,255,.75); }
+
+  .body { flex: 1; display: flex; min-height: 0; }
+  .stage { flex: 1; display: flex; flex-direction: column; background: #e9e9ed; min-width: 0; }
+  .viewer { flex: 1; display: flex; align-items: center; justify-content: center; position: relative; padding: 22px; }
+  .page { background: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.16); position: relative; overflow: hidden; }
+  .page.big { height: 100%; aspect-ratio: 8.5 / 11; max-height: 480px; padding: 34px 30px; }
+  .page .hd { height: 12px; width: 55%; background: #2c2c2e; border-radius: 2px; margin-bottom: 14px; }
+  .page .ln { height: 6px; background: #c7c7cc; border-radius: 2px; margin: 7px 0; }
+  .page .grad { height: 70px; margin: 18px 0; border: 2px solid #1d1d1f;
+                background: linear-gradient(90deg, #000, #fff); }
+  .pageno { position: absolute; bottom: 10px; right: 12px; font-size: 11px; color: var(--muted); }
+  .viewer .tools { position: absolute; top: 14px; right: 16px; display: flex; gap: 6px; }
+  .icon { width: 30px; height: 28px; border-radius: 7px; border: 1px solid var(--line); background: #fff;
+          display: inline-flex; align-items: center; justify-content: center; font-size: 14px; color: var(--muted); }
+
+  .strip { height: 132px; border-top: 1px solid var(--line); background: #f3f3f6; display: flex; align-items: center; gap: 14px; padding: 0 18px; overflow: hidden; }
+  .thumb { width: 72px; height: 93px; background: #fff; border-radius: 3px; box-shadow: 0 1px 4px rgba(0,0,0,.15); position: relative; padding: 9px 7px; flex: none; }
+  .thumb .ln { height: 3px; margin: 4px 0; background: #d1d1d6; }
+  .thumb .hd { height: 5px; width: 60%; background: #3a3a3c; margin-bottom: 6px; }
+  .thumb .grad { height: 16px; margin: 6px 0; background: linear-gradient(90deg,#000,#fff); border: 1px solid #000; }
+  .thumb.sel { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .thumb .n { position: absolute; bottom: -20px; left: 0; right: 0; text-align: center; font-size: 11px; color: var(--muted); }
+  .thumb .x { position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; border-radius: 50%; background: #636366; color: #fff; font-size: 11px; display: flex; align-items: center; justify-content: center; }
+  .thumb.add { background: transparent; box-shadow: none; border: 2px dashed #b9b9bf; display: flex; align-items: center; justify-content: center; color: var(--accent); font-size: 26px; padding: 0; }
+  .thumb.busy { background: #fff; }
+  .thumb.busy::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(10,132,255,.18) 0 46%, transparent 46%); }
+
+  .statusbar { height: 34px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 12px; padding: 0 16px; font-size: 12px; color: var(--muted); background: #fafafa; }
+  .bar { width: 180px; height: 5px; border-radius: 3px; background: #e0e0e5; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 46%; background: var(--accent); }
+
+  .inspector { width: 290px; border-left: 1px solid var(--line); background: var(--side); padding: 16px 16px; overflow: hidden; font-size: 13px; }
+  .sec { margin-bottom: 20px; }
+  .sec h3 { margin: 0 0 9px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 9px 0; }
+  .row label { color: var(--text); }
+  .field { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-size: 13px; min-width: 0; }
+  .select { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 4px 24px 4px 9px; position: relative; font-size: 13px; }
+  .select::after { content: "⌄"; position: absolute; right: 8px; top: 1px; color: var(--muted); }
+  .seg { display: flex; background: #e3e3e8; border-radius: 7px; padding: 2px; }
+  .seg span { flex: 1; text-align: center; padding: 4px 0; font-size: 12.5px; border-radius: 5px; color: var(--text); }
+  .seg span.on { background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.15); font-weight: 600; }
+  .hint { font-size: 11.5px; color: var(--muted); margin-top: 5px; line-height: 1.35; }
+  .hint.warn { color: #b25e00; }
+  .slider { height: 4px; background: #d1d1d6; border-radius: 2px; position: relative; flex: 1; margin-left: 12px; }
+  .slider i { position: absolute; top: -6px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+  .disclosure { display: flex; align-items: center; justify-content: space-between; }
+  .disclosure .reset { color: var(--accent); font-size: 12px; }
+  .divider { height: 1px; background: var(--line); margin: 14px -16px; }
+
+  /* ---------- iPhone ---------- */
+  .phones { display: flex; gap: 36px; flex-wrap: wrap; align-items: flex-start; }
+  .phone-wrap { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+  .phone-wrap .cap { font-size: 13px; color: var(--muted); }
+  .phone { width: 300px; height: 650px; border-radius: 44px; background: #f2f2f7; position: relative; overflow: hidden;
+           box-shadow: 0 0 0 10px #1c1c1e, 0 22px 50px rgba(0,0,0,.25); display: flex; flex-direction: column; }
+  .island { position: absolute; top: 9px; left: 50%; transform: translateX(-50%); width: 92px; height: 26px; border-radius: 14px; background: #000; z-index: 5; }
+  .sbar { height: 44px; flex: none; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 26px 4px; font-size: 13px; font-weight: 600; }
+  .nav { padding: 6px 16px 10px; display: flex; align-items: center; justify-content: space-between; }
+  .nav .t { font-size: 26px; font-weight: 700; }
+  .nav .gear { width: 32px; height: 32px; border-radius: 50%; background: #e5e5ea; display: flex; align-items: center; justify-content: center; color: var(--accent); font-size: 16px; }
+  .scanner-pill { margin: 0 16px 10px; background: #fff; border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; font-size: 13px; }
+  .scanner-pill .sub { color: var(--muted); font-size: 11.5px; }
+  .scanner-pill .chev { margin-left: auto; color: #c7c7cc; }
+  .pview { flex: 1; display: flex; align-items: center; justify-content: center; padding: 6px 30px; min-height: 0; }
+  .pview .page { height: 100%; max-height: 300px; aspect-ratio: 8.5/11; padding: 20px 17px; }
+  .pview .page .hd { height: 8px; margin-bottom: 9px; } .pview .page .ln { height: 4px; margin: 5px 0; }
+  .pview .page .grad { height: 40px; margin: 10px 0; }
+  .pstrip { display: flex; gap: 9px; padding: 10px 16px 14px; overflow: hidden; }
+  .pstrip .thumb { width: 44px; height: 57px; padding: 5px 4px; }
+  .pstrip .thumb .hd { height: 3px; margin-bottom: 3px; } .pstrip .thumb .ln { height: 2px; margin: 3px 0; }
+  .pstrip .thumb .grad { height: 9px; margin: 3px 0; }
+  .pstrip .thumb.add { font-size: 18px; }
+  .pstrip .thumb .n { bottom: -15px; font-size: 9.5px; }
+  .bottom { height: 120px; flex: none; background: rgba(255,255,255,.92); border-top: 1px solid #e0e0e5; display: flex; align-items: center; justify-content: space-around; padding-bottom: 20px; }
+  .side-act { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; color: var(--accent); width: 70px; }
+  .side-act .ic { font-size: 20px; }
+  .side-act.off { color: #b0b0b5; }
+  .shutter { width: 70px; height: 70px; border-radius: 50%; border: 4px solid var(--accent); display: flex; align-items: center; justify-content: center; }
+  .shutter i { width: 54px; height: 54px; border-radius: 50%; background: var(--accent); display: block; }
+  .badge { background: var(--accent); color: #fff; border-radius: 9px; font-size: 10px; padding: 1px 6px; margin-left: 2px; }
+
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; background: #fff; border-radius: 18px 18px 0 0; padding: 8px 16px 30px; box-shadow: 0 -8px 30px rgba(0,0,0,.18); font-size: 14px; }
+  .sheet .grab { width: 36px; height: 5px; background: #d1d1d6; border-radius: 3px; margin: 0 auto 12px; }
+  .sheet h4 { margin: 0 0 12px; font-size: 16px; display: flex; justify-content: space-between; }
+  .sheet h4 span { color: var(--accent); font-weight: 600; font-size: 15px; }
+  .group { background: #f2f2f7; border-radius: 11px; padding: 4px 12px; margin-bottom: 12px; }
+  .group .row { margin: 8px 0; }
+  .dim { position: absolute; inset: 0; background: rgba(0,0,0,.28); }
+
+  .progress-ring { width: 118px; height: 118px; border-radius: 50%;
+                   background: conic-gradient(var(--accent) 0 46%, #dfe8f7 46% 100%); display: flex; align-items: center; justify-content: center; }
+  .progress-ring i { width: 100px; height: 100px; border-radius: 50%; background: #f2f2f7; display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 22px; font-weight: 700; }
+  .scanning { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; font-size: 14px; }
+  .scanning .sub { color: var(--muted); font-size: 12.5px; text-align: center; padding: 0 30px; }
+  .pill-btn { padding: 9px 26px; border-radius: 999px; background: #e5e5ea; color: var(--danger); font-weight: 600; font-size: 14px; }
+
+  .errbox { margin: 0 16px 10px; background: #fff4e5; border: 1px solid #ffd8a8; border-radius: 12px; padding: 10px 12px; font-size: 12.5px; line-height: 1.4; }
+  .errbox b { display: block; margin-bottom: 3px; }
+  .errbox .acts { margin-top: 8px; display: flex; gap: 14px; color: var(--accent); font-weight: 600; }
+  .preview-scan { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .platen { width: 62%; aspect-ratio: 8.5/11.7; border: 2px dashed #8e8e93; border-radius: 4px; position: relative; background: rgba(255,255,255,.5); }
+  .platen .doc { position: absolute; left: 6%; top: 4%; width: 78%; height: 82%; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.18); transform: rotate(-2deg); }
+  .platen .cap2 { position: absolute; bottom: -24px; left: 0; right: 0; text-align: center; font-size: 12px; color: var(--muted); }
+  .save { position:absolute; left:50%; top:0; transform:translateX(-50%); width:520px; background:#f6f6f8; border-radius:0 0 12px 12px;
+          box-shadow:0 14px 40px rgba(0,0,0,.25); padding:18px 20px; font-size:13px; z-index:3; }
+  .save .row { margin:11px 0; } .save .row label { width:90px; text-align:right; color:var(--muted); }
+  .save .row > :last-child { flex:1; }
+  .save .acts { display:flex; justify-content:flex-end; gap:10px; margin-top:16px; }
+  .radio { display:flex; gap:16px; } .radio span::before { content:"○ "; color:var(--muted); } .radio span.on::before { content:"◉ "; color:var(--accent); }
+</style>
+</head>
+<body>
+
+<h1>Mere Scan Dock — design sketch v1</h1>
+<p class="lead">Static sketch, not final visuals. Layout follows the usual pattern of scanner apps:
+macOS Image Capture and VueScan (preview area + settings inspector + Scan button), iOS document scanners
+such as Genius Scan, Adobe Scan and HP Smart (big page preview, page strip, one large Scan button, settings in a sheet).
+Thumbnails and the quick preview scan are from backlog entry 261222.M.0003.</p>
+
+<h2>macOS — session with three pages, scanning page 4</h2>
+<div class="mac">
+  <div class="toolbar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <span class="title">Mere Scan Dock</span>
+    <span class="chip"><span class="dot"></span>HP LaserJet M125nw · Ready</span>
+    <div class="spacer"></div>
+    <button class="btn">Preview<span class="k">⌘P</span></button>
+    <button class="btn primary">Scan Page<span class="k">⌘↩</span></button>
+    <button class="btn">Save As…<span class="k">⌘S</span></button>
+  </div>
+  <div class="body">
+    <div class="stage">
+      <div class="viewer">
+        <div class="tools"><span class="icon">⤢</span><span class="icon">↺</span><span class="icon">🗑</span></div>
+        <div class="page big">
+          <div class="hd"></div>
+          <div class="ln"></div><div class="ln" style="width:92%"></div><div class="ln" style="width:85%"></div>
+          <div class="grad"></div>
+          <div class="ln"></div><div class="ln" style="width:70%"></div><div class="ln" style="width:88%"></div>
+          <div class="ln"></div><div class="ln" style="width:60%"></div>
+          <span class="pageno">Page 2 of 3</span>
+        </div>
+      </div>
+      <div class="strip">
+        <div class="thumb"><div class="hd"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div><span class="n">1</span></div>
+        <div class="thumb sel"><div class="hd"></div><div class="ln"></div><div class="grad"></div><div class="ln"></div><div class="ln"></div><span class="x">×</span><span class="n">2</span></div>
+        <div class="thumb"><div class="hd"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div><span class="n">3</span></div>
+        <div class="thumb busy"><span class="n">4 · scanning</span></div>
+        <div class="thumb add">+</div>
+      </div>
+      <div class="statusbar">
+        <span>Scanning page 4 · Gray · 300 dpi</span>
+        <div class="bar"><i></i></div><span>46% · about 8 s left</span>
+        <div class="spacer"></div>
+        <button class="btn ghost">Cancel</button>
+      </div>
+    </div>
+    <div class="inspector">
+      <div class="sec">
+        <h3>Scanner</h3>
+        <div class="row"><span class="field" style="flex:1">192.0.2.10</span><button class="btn">Connect</button></div>
+        <div class="hint">Recent: 192.0.2.10</div>
+      </div>
+      <div class="divider"></div>
+      <div class="sec">
+        <h3>Scan</h3>
+        <div class="seg"><span>Color</span><span class="on">Gray</span><span>B&amp;W</span></div>
+        <div class="row" style="margin-top:12px"><label>Resolution</label><span class="select">300 dpi</span></div>
+        <div class="row"><label>Area</label><span class="select">Letter (8.5 × 11 in)</span></div>
+        <div class="hint">Text: 300 dpi gray. Photos: 300 dpi color, about 90 s per page.</div>
+      </div>
+      <div class="divider"></div>
+      <div class="sec">
+        <div class="disclosure"><h3 style="margin:0">▾ Adjustments</h3><span class="reset">Reset</span></div>
+        <div class="row" style="margin-top:12px"><label>Brightness</label><div class="slider"><i style="left:48%"></i></div></div>
+        <div class="row"><label>Contrast</label><div class="slider"><i style="left:60%"></i></div></div>
+        <div class="hint">Applied to the next page and visible in Preview.</div>
+      </div>
+      <div class="divider"></div>
+      <div class="sec">
+        <h3>Document</h3>
+        <div class="row"><label>Pages</label><span>3</span></div>
+        <div class="row"><label>Name</label><span class="field" style="width:150px">Scan 2026-12-22</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2>macOS — quick preview before the real scan</h2>
+<div class="mac" style="height:430px">
+  <div class="toolbar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <span class="title">Mere Scan Dock</span>
+    <span class="chip"><span class="dot"></span>HP LaserJet M125nw · Ready</span>
+    <div class="spacer"></div>
+    <button class="btn">Preview<span class="k">⌘P</span></button>
+    <button class="btn primary">Scan Page<span class="k">⌘↩</span></button>
+    <button class="btn">Save As…<span class="k">⌘S</span></button>
+  </div>
+  <div class="body">
+    <div class="stage">
+      <div class="viewer">
+        <div class="preview-scan"><div class="platen" style="width:auto;height:78%"><div class="doc"></div><div class="cap2">Preview, 75 dpi — sheet is skewed, straighten it and scan</div></div></div>
+      </div>
+    </div>
+    <div class="inspector" style="font-size:12.5px;color:var(--muted)">
+      <div class="sec"><h3>Preview</h3>A fast low-resolution pass of the whole glass. It shows placement and tone. It is not added to the document.</div>
+    </div>
+  </div>
+</div>
+
+<h2>macOS — Save As (PDF, PNG or JPEG)</h2>
+<div class="mac" style="height:420px;position:relative">
+  <div class="toolbar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <span class="title">Mere Scan Dock</span>
+    <span class="chip"><span class="dot"></span>HP LaserJet M125nw · Ready</span>
+    <div class="spacer"></div>
+    <button class="btn">Preview<span class="k">⌘P</span></button>
+    <button class="btn primary">Scan Page<span class="k">⌘↩</span></button>
+    <button class="btn">Save As…<span class="k">⌘S</span></button>
+  </div>
+  <div class="body" style="position:relative;background:#e9e9ed">
+    <div class="save">
+      <div class="row"><label>Save As:</label><span class="field">Scan 2026-12-22</span></div>
+      <div class="row"><label>Where:</label><span class="select">Documents</span></div>
+      <div class="row"><label>Format:</label><span class="select">JPEG</span></div>
+      <div class="row"><label>Quality:</label><div style="display:flex;align-items:center;gap:10px"><div class="slider" style="margin:0"><i style="left:80%"></i></div><span style="color:var(--muted)">High</span></div></div>
+      <div class="row"><label>Pages:</label><div class="radio"><span class="on">All (3 files)</span><span>Selected page</span></div></div>
+      <div class="hint" style="margin-left:100px">PDF: one file with all pages. PNG and JPEG: one file per page, named "Scan 2026-12-22 1.jpg", "… 2.jpg".</div>
+      <div class="acts"><button class="btn">Cancel</button><button class="btn primary">Save</button></div>
+    </div>
+  </div>
+</div>
+
+<h2>iPhone</h2>
+<div class="phones">
+
+  <div class="phone-wrap">
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="nav"><span class="t">Scan</span><span class="gear">⚙︎</span></div>
+      <div class="scanner-pill"><span class="dot"></span><div><div>HP LaserJet M125nw</div><div class="sub">Ready · Gray · 300 dpi</div></div><span class="chev">›</span></div>
+      <div class="pview"><div class="page">
+        <div class="hd"></div><div class="ln"></div><div class="ln" style="width:90%"></div><div class="grad"></div>
+        <div class="ln"></div><div class="ln" style="width:70%"></div><div class="ln"></div><div class="ln" style="width:60%"></div>
+      </div></div>
+      <div class="pstrip">
+        <div class="thumb"><div class="hd"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div><span class="n">1</span></div>
+        <div class="thumb sel"><div class="hd"></div><div class="ln"></div><div class="grad"></div><div class="ln"></div><span class="n">2</span></div>
+        <div class="thumb"><div class="hd"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div><span class="n">3</span></div>
+        <div class="thumb add">+</div>
+      </div>
+      <div class="bottom">
+        <div class="side-act"><span class="ic">◎</span>Preview</div>
+        <div class="shutter"><i></i></div>
+        <div class="side-act"><span class="ic">⇪</span>Export <span class="badge">3</span></div>
+      </div>
+    </div>
+    <span class="cap">Main: pages, one Scan button</span>
+  </div>
+
+  <div class="phone-wrap">
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="nav"><span class="t">Scan</span><span class="gear">⚙︎</span></div>
+      <div class="scanning">
+        <div class="progress-ring"><i>46%</i></div>
+        <div><b>Scanning page 4</b></div>
+        <div class="sub">Keep the app open. The scan stops if you leave the app; scanned pages stay.</div>
+        <span class="pill-btn">Cancel</span>
+      </div>
+      <div class="pstrip">
+        <div class="thumb"><div class="hd"></div><div class="ln"></div><div class="ln"></div><span class="n">1</span></div>
+        <div class="thumb"><div class="hd"></div><div class="ln"></div><div class="grad"></div><span class="n">2</span></div>
+        <div class="thumb"><div class="hd"></div><div class="ln"></div><div class="ln"></div><span class="n">3</span></div>
+        <div class="thumb busy"><span class="n">4</span></div>
+      </div>
+      <div class="bottom">
+        <div class="side-act off"><span class="ic">◎</span>Preview</div>
+        <div class="shutter" style="border-color:#c7c7cc"><i style="background:#c7c7cc"></i></div>
+        <div class="side-act off"><span class="ic">⇪</span>Export</div>
+      </div>
+    </div>
+    <span class="cap">Scanning: progress and Cancel</span>
+  </div>
+
+  <div class="phone-wrap">
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="nav"><span class="t">Scan</span><span class="gear">⚙︎</span></div>
+      <div class="scanner-pill"><span class="dot"></span><div><div>HP LaserJet M125nw</div><div class="sub">Ready</div></div><span class="chev">›</span></div>
+      <div class="dim"></div>
+      <div class="sheet">
+        <div class="grab"></div>
+        <h4>Scan settings <span>Done</span></h4>
+        <div class="group">
+          <div class="row"><label>Mode</label></div>
+          <div class="seg" style="margin-bottom:8px"><span>Color</span><span class="on">Gray</span><span>B&amp;W</span></div>
+          <div class="row"><label>Resolution</label><span style="color:var(--muted)">300 dpi ›</span></div>
+        </div>
+        <div class="group">
+          <div class="row"><label>Brightness</label><div class="slider"><i style="left:48%"></i></div></div>
+          <div class="row"><label>Contrast</label><div class="slider"><i style="left:60%"></i></div></div>
+        </div>
+        <div class="group">
+          <div class="row"><label>Scanner</label><span style="color:var(--muted)">192.0.2.10 ›</span></div>
+        </div>
+      </div>
+    </div>
+    <span class="cap">Settings sheet</span>
+  </div>
+
+  <div class="phone-wrap">
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="nav"><span class="t">Scan</span><span class="gear">⚙︎</span></div>
+      <div class="scanner-pill"><span class="dot" style="background:var(--warn);box-shadow:0 0 0 3px rgba(255,159,10,.2)"></span><div><div>HP LaserJet M125nw</div><div class="sub">Not reachable</div></div><span class="chev">›</span></div>
+      <div class="errbox"><b>Local network access may be denied</b>Allow it in Settings › Privacy &amp; Security › Local Network, then retry.
+        <div class="acts"><span>Retry</span><span>Open Settings</span></div></div>
+      <div class="pview"><div class="page" style="opacity:.35;max-height:250px"></div></div>
+      <div class="bottom">
+        <div class="side-act off"><span class="ic">◎</span>Preview</div>
+        <div class="shutter" style="border-color:#c7c7cc"><i style="background:#c7c7cc"></i></div>
+        <div class="side-act off"><span class="ic">⇪</span>Export</div>
+      </div>
+    </div>
+    <span class="cap">Error with Retry</span>
+  </div>
+</div>
+
+<h2>What changes against the current UI</h2>
+<div class="notes">
+  <p><b>1. Page first.</b> The scanned page is the largest element. Settings move to a side inspector (Mac) or a sheet (iPhone).</p>
+  <p><b>2. One primary action.</b> "Scan Page" is the only filled button. "Save As…" (Mac) and "Export" (iPhone) are secondary and offer PDF, PNG and JPEG.</p>
+  <p><b>3. Scanner as status, not as a form.</b> The address field becomes a chip with a state dot; the address is edited in the inspector or the sheet.</p>
+  <p><b>4. Pages are visible.</b> Thumbnail strip with order, selection and delete; "+" scans the next page.</p>
+  <p><b>5. Progress with time.</b> Percent and an estimate from the measured HP times, and Cancel next to the progress.</p>
+  <p><b>6. Native look.</b> System font, macOS toolbar and inspector, iOS large title, grouped lists and a bottom sheet, instead of default Material widgets.</p>
+  <p><b>Open questions:</b> page reorder by drag; rotate per page; light-only or dark mode in the first version; keep Brightness/Contrast visible or hide under Adjustments.</p>
+</div>
+
+</body>
+</html>
