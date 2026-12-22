@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -7,6 +8,7 @@ import 'package:http/io_client.dart';
 import 'package:xml/xml.dart';
 
 import 'envelope.dart';
+import 'errors.dart';
 import 'model.dart';
 import 'mtom.dart';
 
@@ -21,193 +23,476 @@ Uri scannerEndpoint(String input) {
   return Uri.parse('http://$host:3911/scanner');
 }
 
+/// Timeouts of a [WsdClient].
+class WsdTimeouts {
+  const WsdTimeouts({
+    this.connect = const Duration(seconds: 5),
+    this.firstByte = const Duration(seconds: 120),
+    this.inactivity = const Duration(seconds: 60),
+    this.transfer = const Duration(minutes: 15),
+    this.shortOperation = const Duration(minutes: 2),
+    this.cancel = const Duration(seconds: 5),
+  });
+
+  /// TCP connection (applies to the default HTTP client only).
+  final Duration connect;
+
+  /// Wait for the response headers.
+  final Duration firstByte;
+
+  /// Silence on the response body stream.
+  final Duration inactivity;
+
+  /// Whole image transfer.
+  final Duration transfer;
+
+  /// Whole short operation (capabilities, job creation).
+  final Duration shortOperation;
+
+  /// Whole `CancelJob` call.
+  final Duration cancel;
+}
+
 /// A WS-Scan client for one scanner endpoint.
+///
+/// It runs one page job at a time. [cancel] aborts the active job.
 class WsdClient {
-  WsdClient(this.endpoint, {http.Client? client, WsdTrace? trace})
-    : _client =
-          client ??
-          IOClient(
-            HttpClient()..connectionTimeout = const Duration(seconds: 5),
-          ),
-      _trace = trace ?? _noTrace;
+  WsdClient(
+    this.endpoint, {
+    http.Client? client,
+    WsdTrace? trace,
+    this.timeouts = const WsdTimeouts(),
+    this.busyRetryDelays = const [
+      Duration(seconds: 2),
+      Duration(seconds: 4),
+      Duration(seconds: 8),
+    ],
+  }) : _client =
+           client ??
+           IOClient(HttpClient()..connectionTimeout = timeouts.connect),
+       _trace = trace ?? _noTrace;
 
   final Uri endpoint;
+  final WsdTimeouts timeouts;
+
+  /// Waits between `CreateScanJob` retries while the scanner is busy.
+  final List<Duration> busyRetryDelays;
+
   final http.Client _client;
   final WsdTrace _trace;
 
   static void _noTrace(String event, [String? detail]) {}
 
-  /// Timeout of the short operations.
-  static const requestTimeout = Duration(seconds: 120);
+  /// Longest trace detail. Longer text is cut so that a payload that was
+  /// taken for text cannot fill the trace.
+  static const maxTraceDetail = 64 * 1024;
 
-  /// Overall timeout of one image transfer.
-  static const transferTimeout = Duration(minutes: 15);
+  static const _maxBody = 4 * 1024 * 1024;
+
+  bool _pageActive = false;
+  bool _cancelRequested = false;
+  String? _activeJobId;
+  Completer<void>? _inflight;
 
   void close() => _client.close();
 
+  void _emit(String event, [String? detail]) {
+    if (detail != null && detail.length > maxTraceDetail) {
+      final cut = detail.length - maxTraceDetail;
+      detail = '${detail.substring(0, maxTraceDetail)}... [truncated $cut]';
+    }
+    _trace(event, detail);
+  }
+
   Future<ScannerCapabilities> getScannerElements() async {
-    final res = await _call(ScanAction.getScannerElements, (b) {
-      b.element(
-        'sca:GetScannerElementsRequest',
-        nest: () => b.element(
-          'sca:RequestedElements',
-          nest: () {
-            for (final n in const [
-              'sca:ScannerDescription',
-              'sca:ScannerConfiguration',
-              'sca:ScannerStatus',
-              'sca:DefaultScanTicket',
-            ]) {
-              b.element('sca:Name', nest: n);
-            }
-          },
-        ),
-      );
-    }, requestTimeout);
+    final res = await _call(
+      ScanAction.getScannerElements,
+      (b) => _requestElements(b, const [
+        'sca:ScannerDescription',
+        'sca:ScannerConfiguration',
+        'sca:ScannerStatus',
+        'sca:DefaultScanTicket',
+      ]),
+      timeouts.shortOperation,
+    ).mapFaults();
     return ScannerCapabilities.parse(parseBody(res.text, httpStatus: res.code));
   }
 
+  /// Reads `ScannerStatus` only.
+  Future<ScannerStatus> getScannerStatus() async {
+    final res = await _call(
+      ScanAction.getScannerElements,
+      (b) => _requestElements(b, const ['sca:ScannerStatus']),
+      timeouts.shortOperation,
+    ).mapFaults();
+    return ScannerStatus.parse(parseBody(res.text, httpStatus: res.code));
+  }
+
+  static void _requestElements(XmlBuilder b, List<String> names) {
+    b.element(
+      'sca:GetScannerElementsRequest',
+      nest: () => b.element(
+        'sca:RequestedElements',
+        nest: () {
+          for (final n in names) {
+            b.element('sca:Name', nest: n);
+          }
+        },
+      ),
+    );
+  }
+
+  /// Creates a scan job.
+  ///
+  /// While the scanner does not accept jobs, retries after each delay of
+  /// [busyRetryDelays], then throws [ScannerBusy]. A lost or unreadable
+  /// response throws [UnknownJobOutcome] and is never retried: the scanner
+  /// may hold an active job whose id is unknown.
   Future<ScanJob> createScanJob(
     ScanSettings s, {
     required String jobName,
   }) async {
+    var attempt = 0;
+    while (true) {
+      try {
+        final res = await _call(
+          ScanAction.createScanJob,
+          (b) => _createScanJobBody(b, s, jobName),
+          timeouts.shortOperation,
+        );
+        final ScanJob job;
+        try {
+          job = ScanJob.parse(parseBody(res.text, httpStatus: res.code));
+        } on WsdProtocolException catch (e) {
+          throw UnknownJobOutcome(e);
+        }
+        _activeJobId = job.jobId;
+        return job;
+      } on WsdFault catch (f) {
+        if (faultSubcodeName(f) != 'ServerErrorNotAcceptingJobs') {
+          throw failureFromFault(f);
+        }
+        ScannerStatus? status;
+        try {
+          status = await getScannerStatus();
+          _emit('scanner status', status.toString());
+        } on Exception catch (e) {
+          _emit('error scanner status', e.toString());
+        }
+        if (attempt >= busyRetryDelays.length) throw ScannerBusy(status);
+        await Future<void>.delayed(busyRetryDelays[attempt++]);
+        if (_cancelRequested) throw const ScanCancelled();
+      } on ScanCancelled {
+        rethrow;
+      } on UnknownJobOutcome {
+        rethrow;
+      } on ScanTimeout catch (e) {
+        throw UnknownJobOutcome(e);
+      } on ScanTransportFailure catch (e) {
+        throw UnknownJobOutcome(e);
+      } on WsdProtocolException catch (e) {
+        throw UnknownJobOutcome(e);
+      }
+    }
+  }
+
+  void _createScanJobBody(XmlBuilder b, ScanSettings s, String jobName) {
     // Element order and the absence of MustHonor follow a request that this
     // project's target scanner is known to accept. The final parameters in
     // the response report any value the scanner substituted.
-    final res = await _call(ScanAction.createScanJob, (b) {
-      void text(String name, Object value) =>
-          b.element(name, nest: value.toString());
-      b.element(
-        'sca:CreateScanJobRequest',
-        nest: () => b.element(
-          'sca:ScanTicket',
-          nest: () {
-            b.element(
-              'sca:JobDescription',
-              nest: () {
-                text('sca:JobName', jobName);
-                text('sca:JobOriginatingUserName', 'Mere Scan Dock');
-              },
-            );
-            b.element(
-              'sca:DocumentParameters',
-              nest: () {
-                text('sca:Format', s.format);
-                text('sca:ImagesToTransfer', 1);
+    void text(String name, Object value) =>
+        b.element(name, nest: value.toString());
+    b.element(
+      'sca:CreateScanJobRequest',
+      nest: () => b.element(
+        'sca:ScanTicket',
+        nest: () {
+          b.element(
+            'sca:JobDescription',
+            nest: () {
+              text('sca:JobName', jobName);
+              text('sca:JobOriginatingUserName', 'Mere Scan Dock');
+            },
+          );
+          b.element(
+            'sca:DocumentParameters',
+            nest: () {
+              text('sca:Format', s.format);
+              text('sca:ImagesToTransfer', 1);
+              b.element(
+                'sca:InputSize',
+                nest: () => b.element(
+                  'sca:InputMediaSize',
+                  nest: () {
+                    text('sca:Width', s.width);
+                    text('sca:Height', s.height);
+                  },
+                ),
+              );
+              text('sca:InputSource', 'Platen');
+              if (s.brightness != null || s.contrast != null) {
+                // Exposure follows InputSource in the WS-Scan ticket schema.
+                // The caller sets the values only when the scanner supports
+                // them.
                 b.element(
-                  'sca:InputSize',
+                  'sca:Exposure',
                   nest: () => b.element(
-                    'sca:InputMediaSize',
+                    'sca:ExposureSettings',
                     nest: () {
-                      text('sca:Width', s.width);
-                      text('sca:Height', s.height);
+                      if (s.brightness != null) {
+                        text('sca:Brightness', s.brightness!);
+                      }
+                      if (s.contrast != null) {
+                        text('sca:Contrast', s.contrast!);
+                      }
                     },
                   ),
                 );
-                text('sca:InputSource', 'Platen');
-                b.element(
-                  'sca:MediaSides',
-                  nest: () => b.element(
-                    'sca:MediaFront',
-                    nest: () {
-                      text('sca:ColorProcessing', s.colorMode);
-                      b.element(
-                        'sca:Resolution',
-                        nest: () {
-                          text('sca:Width', s.resolution);
-                          text('sca:Height', s.resolution);
-                        },
-                      );
-                      b.element(
-                        'sca:ScanRegion',
-                        nest: () {
-                          text('sca:ScanRegionXOffset', 0);
-                          text('sca:ScanRegionYOffset', 0);
-                          text('sca:ScanRegionWidth', s.width);
-                          text('sca:ScanRegionHeight', s.height);
-                        },
-                      );
-                    },
-                  ),
-                );
-              },
-            );
-          },
-        ),
-      );
-    }, requestTimeout);
-    return ScanJob.parse(parseBody(res.text, httpStatus: res.code));
+              }
+              b.element(
+                'sca:MediaSides',
+                nest: () => b.element(
+                  'sca:MediaFront',
+                  nest: () {
+                    text('sca:ColorProcessing', s.colorMode);
+                    b.element(
+                      'sca:Resolution',
+                      nest: () {
+                        text('sca:Width', s.resolution);
+                        text('sca:Height', s.resolution);
+                      },
+                    );
+                    b.element(
+                      'sca:ScanRegion',
+                      nest: () {
+                        text('sca:ScanRegionXOffset', 0);
+                        text('sca:ScanRegionYOffset', 0);
+                        text('sca:ScanRegionWidth', s.width);
+                        text('sca:ScanRegionHeight', s.height);
+                      },
+                    );
+                  },
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
   }
 
-  /// Retrieves the image of [job] and returns it as a [ScannedPage].
-  Future<ScannedPage> retrieveImage(
+  /// Scans one page: creates the job and retrieves its image into [tempDir].
+  ///
+  /// Returns null when the scanner reports `ClientErrorNoImagesAvailable`
+  /// (normal completion without an image). Only one page job can be active.
+  Future<ScannedPage?> scanPage(
+    ScanSettings settings, {
+    required String jobName,
+    required Directory tempDir,
+  }) async {
+    if (_pageActive) throw StateError('a page job is already active');
+    _pageActive = true;
+    _cancelRequested = false;
+    _activeJobId = null;
+    try {
+      final job = await createScanJob(settings, jobName: jobName);
+      if (_cancelRequested) {
+        await _sendCancelJob(job.jobId);
+        throw const ScanCancelled();
+      }
+      return await retrieveImage(
+        job,
+        settings,
+        documentName: jobName,
+        tempDir: tempDir,
+      );
+    } finally {
+      _pageActive = false;
+      _cancelRequested = false;
+      _activeJobId = null;
+    }
+  }
+
+  /// Aborts the active request and cancels the job when its id is known.
+  ///
+  /// The cancelled call throws [ScanCancelled]. Does nothing when idle.
+  Future<void> cancel() async {
+    final inflight = _inflight;
+    if (!_pageActive && inflight == null) return;
+    _cancelRequested = true;
+    if (inflight != null && !inflight.isCompleted) inflight.complete();
+    final id = _activeJobId;
+    if (id != null) await _sendCancelJob(id);
+  }
+
+  Future<void> _sendCancelJob(String jobId) async {
+    final abort = Completer<void>();
+    try {
+      final envelope = buildEnvelope(
+        to: endpoint.toString(),
+        action: ScanAction.cancelJob,
+        messageId: newMessageId(),
+        body: (b) => b.element(
+          'sca:CancelJobRequest',
+          nest: () => b.element('sca:JobId', nest: jobId),
+        ),
+      );
+      _emit('request CancelJob', envelope);
+      final req =
+          http.AbortableRequest('POST', endpoint, abortTrigger: abort.future)
+            ..headers['Content-Type'] = 'application/soap+xml; charset=utf-8'
+            ..bodyBytes = utf8.encode(envelope);
+      final res = await _client.send(req).timeout(timeouts.cancel);
+      final bytes = await _readLimited(res.stream).timeout(timeouts.cancel);
+      _emit(
+        'response CancelJob',
+        'status=${res.statusCode}\n${utf8.decode(bytes, allowMalformed: true)}',
+      );
+    } on Exception catch (e) {
+      _emit('error CancelJob', e.toString());
+    } finally {
+      if (!abort.isCompleted) abort.complete();
+    }
+  }
+
+  /// Retrieves the image of [job] into a file in [tempDir].
+  ///
+  /// Returns null for `ClientErrorNoImagesAvailable`. The caller owns and
+  /// deletes the file of the returned page. A failed transfer leaves no file.
+  Future<ScannedPage?> retrieveImage(
     ScanJob job,
     ScanSettings settings, {
     required String documentName,
+    required Directory tempDir,
   }) async {
     final started = DateTime.now();
-    final res = await _call(ScanAction.retrieveImage, (b) {
-      b.element(
-        'sca:RetrieveImageRequest',
-        nest: () {
+    try {
+      return await _withRequest<ScannedPage>(
+        ScanAction.retrieveImage,
+        (b) {
           b.element(
-            'sca:DocumentDescription',
-            nest: () => b.element('sca:DocumentName', nest: documentName),
+            'sca:RetrieveImageRequest',
+            nest: () {
+              b.element(
+                'sca:DocumentDescription',
+                nest: () => b.element('sca:DocumentName', nest: documentName),
+              );
+              b.element('sca:JobId', nest: job.jobId);
+              b.element('sca:JobToken', nest: job.jobToken);
+            },
           );
-          b.element('sca:JobId', nest: job.jobId);
-          b.element('sca:JobToken', nest: job.jobToken);
+        },
+        timeouts.transfer,
+        (res, stream) async {
+          final type = res.headers['content-type'] ?? '';
+          _emit(
+            'response RetrieveImage',
+            'status=${res.statusCode} contentType=$type',
+          );
+          final ok = res.statusCode >= 200 && res.statusCode < 300;
+          if (!ok || !type.toLowerCase().startsWith('multipart/')) {
+            final text = utf8.decode(
+              await _readLimited(stream),
+              allowMalformed: true,
+            );
+            _emit('response RetrieveImage body', text);
+            parseBody(text, httpStatus: res.statusCode); // throws a fault
+            throw WsdProtocolException(
+              ok
+                  ? 'RetrieveImage response is not MTOM'
+                  : 'RetrieveImage returned HTTP ${res.statusCode}',
+            );
+          }
+          final mtom = await readMtom(stream, type, tempDir: tempDir);
+          try {
+            for (final p in mtom.files) {
+              _emit('mime part', '${p.headers}\nfile=${p.file.lengthSync()}');
+            }
+            final rootText = utf8.decode(mtom.root, allowMalformed: true);
+            _emit('response RetrieveImage envelope', rootText);
+            final body = parseBody(rootText, httpStatus: res.statusCode);
+            final href = body
+                .findAllElements('Include', namespace: Ns.xop)
+                .firstOrNull
+                ?.getAttribute('href');
+            if (href == null) {
+              throw WsdProtocolException('xop:Include is missing');
+            }
+            final image = mtom.takeByCid(href);
+            final ms = DateTime.now().difference(started).inMilliseconds;
+            _emit(
+              'image',
+              'bytes=${image.file.lengthSync()} '
+                  'contentType=${image.contentType} '
+                  'head=${_hex(_head(image.file, 16), 16)} transferMs=$ms',
+            );
+            return ScannedPage.file(
+              job: job,
+              settings: settings,
+              contentType: image.contentType,
+              file: image.file,
+            );
+          } catch (_) {
+            mtom.dispose();
+            rethrow;
+          }
         },
       );
-    }, transferTimeout);
-    final type = res.contentType;
-    if (!type.toLowerCase().startsWith('multipart/')) {
-      parseBody(res.text, httpStatus: res.code); // throws a fault if any
-      throw WsdProtocolException('RetrieveImage response is not MTOM');
+    } on WsdFault catch (f) {
+      if (faultSubcodeName(f) == 'ClientErrorNoImagesAvailable') return null;
+      throw failureFromFault(f);
     }
-    final parts = parseMultipart(res.bytes, type);
-    if (parts.isEmpty) throw WsdProtocolException('empty MTOM response');
-    for (final p in parts) {
-      _trace('mime part', '${p.headers}\nbytes=${p.body.length}');
-    }
-    final root = _rootPart(parts, type);
-    final rootText = utf8.decode(root.body, allowMalformed: true);
-    _trace('response RetrieveImage envelope', rootText);
-    final body = parseBody(rootText, httpStatus: res.code);
-    final include = body
-        .findAllElements('Include', namespace: Ns.xop)
-        .firstOrNull;
-    final href = include?.getAttribute('href');
-    if (href == null) throw WsdProtocolException('xop:Include is missing');
-    final image = findByCid(parts, href);
-    final ms = DateTime.now().difference(started).inMilliseconds;
-    _trace(
-      'image',
-      'bytes=${image.body.length} contentType=${image.contentType} '
-          'head=${_hex(image.body, 16)} transferMs=$ms',
-    );
-    return ScannedPage(
-      job: job,
-      settings: settings,
-      contentType: image.contentType,
-      bytes: image.body,
-    );
   }
 
-  MimePart _rootPart(List<MimePart> parts, String contentType) {
-    final start = contentTypeParam(contentType, 'start');
-    if (start != null) {
-      final id = start.replaceAll(RegExp('^<|>\$'), '');
-      for (final p in parts) {
-        if (p.contentId == id) return p;
-      }
+  static List<int> _head(File f, int n) {
+    final raf = f.openSync();
+    try {
+      return raf.readSync(n);
+    } finally {
+      raf.closeSync();
     }
-    return parts.first;
   }
 
   Future<_Response> _call(
     String action,
     void Function(XmlBuilder b) body,
-    Duration timeout,
+    Duration overall,
+  ) {
+    final op = action.split('/').last;
+    final started = DateTime.now();
+    return _withRequest<_Response>(action, body, overall, (res, stream) async {
+      final bytes = await _readLimited(stream);
+      final r = _Response(
+        res.statusCode,
+        res.headers['content-type'] ?? '',
+        bytes,
+      );
+      final ms = DateTime.now().difference(started).inMilliseconds;
+      _emit(
+        'response $op',
+        'status=${r.code} contentType=${r.contentType} '
+            'bytes=${bytes.length} ms=$ms\n${r.text}',
+      );
+      if (r.code < 200 || r.code >= 300) {
+        parseBody(r.text, httpStatus: r.code); // throws a fault if any
+        throw WsdProtocolException('$op returned HTTP ${r.code}');
+      }
+      return r;
+    });
+  }
+
+  /// Sends one SOAP request and hands the response to [handle].
+  ///
+  /// Applies the first-byte, inactivity, and overall timeouts, and the
+  /// abort of [cancel]. Throws [ScanFailure] subclasses for transport,
+  /// timeout, and cancellation errors; [WsdFault] and
+  /// [WsdProtocolException] pass through.
+  Future<T> _withRequest<T>(
+    String action,
+    void Function(XmlBuilder b) body,
+    Duration overall,
+    Future<T> Function(http.StreamedResponse res, Stream<List<int>> stream)
+    handle,
   ) async {
     final envelope = buildEnvelope(
       to: endpoint.toString(),
@@ -216,46 +501,77 @@ class WsdClient {
       body: body,
     );
     final op = action.split('/').last;
-    _trace('request $op', envelope);
-    final started = DateTime.now();
-    final http.Response r;
+    _emit('request $op', envelope);
+    final abort = Completer<void>();
+    _inflight = abort;
+    var deadlineHit = false;
+    final timer = Timer(overall, () {
+      deadlineHit = true;
+      if (!abort.isCompleted) abort.complete();
+    });
     try {
-      r = await _client
-          .post(
-            endpoint,
-            headers: {'Content-Type': 'application/soap+xml; charset=utf-8'},
-            body: utf8.encode(envelope),
-          )
-          .timeout(timeout);
+      final req =
+          http.AbortableRequest('POST', endpoint, abortTrigger: abort.future)
+            ..headers['Content-Type'] = 'application/soap+xml; charset=utf-8'
+            ..bodyBytes = utf8.encode(envelope);
+      final res = await _client
+          .send(req)
+          .timeout(
+            timeouts.firstByte,
+            onTimeout: () => throw TimeoutException('first byte'),
+          );
+      final stream = res.stream.timeout(
+        timeouts.inactivity,
+        onTimeout: (sink) {
+          sink.addError(TimeoutException('inactivity'));
+          sink.close();
+        },
+      );
+      return await handle(res, stream);
     } on Exception catch (e) {
-      _trace('error $op', e.toString());
-      rethrow;
+      if (!abort.isCompleted) abort.complete();
+      _emit('error $op', e.toString());
+      if (_cancelRequested) throw const ScanCancelled();
+      if (deadlineHit) throw ScanTimeout('the overall time limit');
+      throw switch (e) {
+        ScanFailure() || WsdFault() || WsdProtocolException() => e,
+        TimeoutException(:final message) => ScanTimeout(message ?? 'a wait'),
+        _ => ScanTransportFailure(e),
+      };
+    } finally {
+      timer.cancel();
+      if (identical(_inflight, abort)) _inflight = null;
+      if (!_pageActive) _cancelRequested = false;
     }
-    final res = _Response(
-      r.statusCode,
-      r.headers['content-type'] ?? '',
-      r.bodyBytes,
-    );
-    final ms = DateTime.now().difference(started).inMilliseconds;
-    _trace(
-      'response $op',
-      'status=${r.statusCode} contentType=${res.contentType} '
-          'bytes=${r.bodyBytes.length} ms=$ms\n'
-          '${res.contentType.startsWith('multipart/') ? '' : res.text}',
-    );
-    if (r.statusCode < 200 || r.statusCode >= 300) {
-      try {
-        parseBody(res.text, httpStatus: r.statusCode); // throws a fault if any
-      } on WsdProtocolException {
-        // No SOAP fault in the body: report the HTTP status below.
+  }
+
+  static Future<Uint8List> _readLimited(
+    Stream<List<int>> stream, [
+    int limit = _maxBody,
+  ]) async {
+    final out = BytesBuilder(copy: false);
+    await for (final c in stream) {
+      out.add(c);
+      if (out.length > limit) {
+        throw WsdProtocolException('response is larger than $limit bytes');
       }
-      throw WsdProtocolException('$op returned HTTP ${r.statusCode}');
     }
-    return res;
+    return out.takeBytes();
   }
 
   static String _hex(List<int> b, int n) =>
       b.take(n).map((x) => x.toRadixString(16).padLeft(2, '0')).join(' ');
+}
+
+extension on Future<_Response> {
+  /// Maps a SOAP fault to a typed failure.
+  Future<_Response> mapFaults() async {
+    try {
+      return await this;
+    } on WsdFault catch (f) {
+      throw failureFromFault(f);
+    }
+  }
 }
 
 class _Response {

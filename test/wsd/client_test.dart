@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:merescandock/wsd/wsd.dart';
 import 'package:xml/xml.dart';
@@ -82,14 +84,23 @@ void main() {
 
   group('against the fake scanner', () {
     late FakeScanner fake;
-    setUp(() async => fake = await FakeScanner.start());
-    tearDown(() => fake.close());
+    late Directory tmp;
+    setUp(() async {
+      fake = await FakeScanner.start();
+      tmp = Directory.systemTemp.createTempSync('wsd_test');
+    });
+    tearDown(() async {
+      await fake.close();
+      tmp.deleteSync(recursive: true);
+    });
 
     test('scanOnePage returns the image and final parameters', () async {
       final client = WsdClient(fake.endpoint);
-      final page = await scanOnePage(client);
+      final page = await scanOnePage(client, tempDir: tmp);
       client.close();
       expect(page.bytes, fake.jpeg);
+      expect(page.file!.existsSync(), isTrue);
+      expect(tmp.listSync(), hasLength(1));
       expect(page.job.jobId, '7');
       expect(page.job.pixelsPerLine, 850);
       expect((page.dpiX, page.dpiY), (100, 100));
@@ -124,7 +135,7 @@ void main() {
         fake.endpoint,
         trace: (event, [detail]) => events[event] = detail,
       );
-      await scanOnePage(client);
+      await scanOnePage(client, tempDir: tmp);
       client.close();
       expect(
         events['response RetrieveImage envelope'],
@@ -134,11 +145,17 @@ void main() {
     });
 
     test('a fault on an HTTP error response is reported', () async {
-      fake.createFaultSubcode = 'ServerErrorNotAcceptingJobs';
+      fake.createFaultSubcode = 'ClientErrorInvalidArgs';
       final client = WsdClient(fake.endpoint);
       await expectLater(
-        scanOnePage(client),
-        throwsA(isA<WsdFault>().having((f) => f.httpStatus, 'status', 400)),
+        scanOnePage(client, tempDir: tmp),
+        throwsA(
+          isA<InvalidScanArguments>().having(
+            (f) => (f.cause as WsdFault).httpStatus,
+            'status',
+            400,
+          ),
+        ),
       );
       client.close();
     });
