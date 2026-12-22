@@ -33,14 +33,11 @@ class PageList extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Moves a page with `ReorderableListView` index semantics: when
-  /// [newIndex] is after [oldIndex], it counts the page that is being moved.
+  /// Moves page [oldIndex] so that it ends at [newIndex] in the new order.
   void reorder(int oldIndex, int newIndex) {
-    if (!_inRange(oldIndex) || newIndex < 0 || newIndex > _pages.length) {
+    if (!_inRange(oldIndex) || !_inRange(newIndex) || newIndex == oldIndex) {
       return;
     }
-    if (newIndex > oldIndex) newIndex -= 1;
-    if (newIndex == oldIndex) return;
     final page = _pages.removeAt(oldIndex);
     _pages.insert(newIndex, page);
     final s = _selected;

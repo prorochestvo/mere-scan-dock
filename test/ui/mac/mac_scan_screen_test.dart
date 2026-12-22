@@ -463,6 +463,9 @@ void main() {
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
       await shortcut(t, LogicalKeyboardKey.keyN);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('new-confirm')));
+      await t.pumpAndSettle();
       expect(s.pageCount, 0);
     });
 
@@ -504,9 +507,17 @@ void main() {
     await scanPages(t, 1);
     await t.enterText(find.byKey(const Key('docName')), 'Draft');
     expect(s.documentName, 'Draft');
-    // Leave the field, then start over.
+    // Leave the field, then start over. Cancel keeps the pages.
     await t.tap(find.byKey(const Key('newDocument')));
-    await t.pump();
+    await t.pumpAndSettle();
+    expect(find.text('Start a new document?'), findsOneWidget);
+    await t.tap(find.text('Cancel'));
+    await t.pumpAndSettle();
+    expect(s.pageCount, 1);
+    await t.tap(find.byKey(const Key('newDocument')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('new-confirm')));
+    await t.pumpAndSettle();
     expect(s.pageCount, 0);
     expect(find.text('No pages yet.', findRichText: true), findsNothing);
     expect(find.textContaining('No pages yet'), findsOneWidget);

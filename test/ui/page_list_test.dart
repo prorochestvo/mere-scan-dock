@@ -51,18 +51,19 @@ void main() {
     expect(list.selected, 0);
   });
 
-  test('reorder follows ReorderableListView semantics', () {
+  test('reorder puts the page at the final index', () {
     for (var i = 0; i < 4; i++) {
       list.add(page());
     }
     final before = names();
-    list.reorder(0, 3); // moves to index 2
+    list.reorder(0, 2);
     expect(names(), [before[1], before[2], before[0], before[3]]);
     list.reorder(3, 0);
     expect(names(), [before[3], before[1], before[2], before[0]]);
     list.reorder(1, 1); // no-op
-    list.reorder(1, 2); // no-op: stays at index 1
     expect(names(), [before[3], before[1], before[2], before[0]]);
+    list.reorder(0, 3); // to the end
+    expect(names(), [before[1], before[2], before[0], before[3]]);
   });
 
   test('selection follows the moved page and shifted pages', () {
@@ -70,10 +71,10 @@ void main() {
       list.add(page());
     }
     list.select(0);
-    list.reorder(0, 3);
+    list.reorder(0, 2);
     expect(list.selected, 2);
     list.select(1);
-    list.reorder(0, 4); // page at 0 goes to 3; selected page shifts to 0
+    list.reorder(0, 3); // page at 0 goes to 3; selected page shifts to 0
     expect(list.selected, 0);
     list.reorder(3, 0); // selected page shifts to 1
     expect(list.selected, 1);
@@ -87,6 +88,7 @@ void main() {
     list
       ..reorder(5, 0)
       ..reorder(0, 9)
+      ..reorder(0, 2)
       ..reorder(-1, 0)
       ..reorder(0, -1);
     expect(names(), before);

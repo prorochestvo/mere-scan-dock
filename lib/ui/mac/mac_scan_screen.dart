@@ -80,6 +80,35 @@ class _MacScanScreenState extends State<MacScanScreen> {
   bool get _ready => _s.phase == SessionPhase.ready;
   bool get _canScan => _ready;
   bool get _canSave => _ready && _s.pageCount > 0;
+
+  /// Clears the document; asks first when pages exist.
+  Future<void> _newDocument() async {
+    final count = _s.pageCount;
+    if (count == 0) {
+      _s.newDocument();
+      return;
+    }
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Start a new document?'),
+        content: Text('This removes $count ${count == 1 ? 'page' : 'pages'}.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('new-confirm'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('New Document'),
+          ),
+        ],
+      ),
+    );
+    if (sure ?? false) _s.newDocument();
+  }
+
   bool get _canNewDocument =>
       _ready && (_s.pageCount > 0 || _s.previewPage != null);
 
@@ -165,7 +194,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
               ),
               _NewDocumentIntent: _GuardedAction<_NewDocumentIntent>(
                 () => _canNewDocument && !_textFieldFocused(),
-                _s.newDocument,
+                _newDocument,
               ),
             },
             child: Focus(
@@ -303,10 +332,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
               selected: _s.selectedPage,
               onSelect: _s.select,
               onRemove: _s.removePage,
-              // PageStrip reports the final index; the session takes
-              // ReorderableListView semantics (the index before removal).
-              onReorder: (from, to) =>
-                  _s.reorder(from, to > from ? to + 1 : to),
+              onReorder: _s.reorder,
               onAdd: _canScan ? _s.scanNextPage : null,
               busy: scanningPage,
               busyFraction: _s.progress?.fraction,
@@ -805,7 +831,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
         const SizedBox(height: 12),
         OutlinedButton(
           key: const Key('newDocument'),
-          onPressed: _canNewDocument ? _s.newDocument : null,
+          onPressed: _canNewDocument ? _newDocument : null,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [

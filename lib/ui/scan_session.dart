@@ -230,7 +230,7 @@ class ScanSession extends ChangeNotifier {
     _notify();
   }
 
-  /// Moves a page; [newIndex] follows `ReorderableListView` semantics.
+  /// Moves a page so that it ends at [newIndex] in the new order.
   void reorder(int oldIndex, int newIndex) {
     if (_canEdit) _pages.reorder(oldIndex, newIndex);
   }
@@ -599,7 +599,8 @@ class ScanSession extends ChangeNotifier {
     } on Exception catch (e) {
       if (!_disposed) {
         _phase = SessionPhase.ready;
-        _setStatus(_exportErrorText(e, total: chosen.length), error: true);
+        final files = options.format == ExportFormat.pdf ? 1 : chosen.length;
+        _setStatus(_exportErrorText(e, total: files), error: true);
       }
     } finally {
       unawaited(_releaseWakelock());
@@ -610,8 +611,9 @@ class ScanSession extends ChangeNotifier {
 
   String _exportErrorText(Exception e, {required int total}) {
     if (e is ExportFailure) {
-      return 'Saved ${e.savedCount} of $total files. ${e.failedName} was not '
-          'saved. ${describeError(e.cause, context: ErrorContext.save)} '
+      final saved = total == 1 ? '' : 'Saved ${e.savedCount} of $total files. ';
+      return '$saved${e.failedName} was not saved. '
+          '${describeError(e.cause, context: ErrorContext.save)} '
           'The pages are kept.';
     }
     return '${describeError(e, context: ErrorContext.save)} '

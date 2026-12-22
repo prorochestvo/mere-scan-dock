@@ -81,6 +81,10 @@ class _IosScanScreenState extends State<IosScanScreen> {
   }
 
   Future<void> _newDocument() async {
+    if (_s.pageCount == 0) {
+      _s.newDocument();
+      return;
+    }
     final sure = await showCupertinoDialog<bool>(
       context: context,
       builder: (context) => CupertinoAlertDialog(
@@ -333,9 +337,7 @@ class _IosScanScreenState extends State<IosScanScreen> {
       selected: _s.selectedPage,
       onSelect: _s.select,
       onRemove: _removePage,
-      // The strip reports the final index; the session takes the index
-      // before removal (`ReorderableListView` semantics).
-      onReorder: (from, to) => _s.reorder(from, to > from ? to + 1 : to),
+      onReorder: _s.reorder,
       onAdd: _s.phase == SessionPhase.ready ? _s.scanNextPage : null,
       busy: scanningPage,
       busyFraction: scanningPage ? _s.progress?.fraction : null,

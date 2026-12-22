@@ -579,7 +579,7 @@ void main() {
       await h.session.scanNextPage();
       h.session.rotate(0);
       expect(h.session.pages[0].quarterTurns, 1);
-      h.session.reorder(0, 2);
+      h.session.reorder(0, 1);
       expect(h.session.pages[1].quarterTurns, 1);
       fake.stallAt = 1000;
       final scan = h.session.scanNextPage();
@@ -612,7 +612,7 @@ void main() {
         await connect();
         await h.session.scanNextPage();
         await h.session.scanNextPage();
-        h.session.reorder(0, 2);
+        h.session.reorder(0, 1);
         await h.session.scanNextPage();
         expect(h.session.pageCount, 3);
         expect(h.session.selectedPage, 2);
@@ -693,6 +693,21 @@ void main() {
       expect(e.session.status, contains('disk full'));
       expect(e.session.pageCount, 2);
       expect(e.session.phase, SessionPhase.ready);
+    });
+
+    test('ExportFailure for one file names it without a count', () async {
+      rec.failWith = const ExportFailure(
+        failedName: 'Doc.pdf',
+        savedCount: 0,
+        cause: FileSystemException('disk full'),
+      );
+      await e.session.export(
+        const ExportOptions(format: ExportFormat.pdf, baseName: 'Doc'),
+      );
+      expect(e.session.statusIsError, isTrue);
+      expect(e.session.status, startsWith('Doc.pdf was not saved.'));
+      expect(e.session.status, contains('disk full'));
+      expect(e.session.pageCount, 2);
     });
   });
 
