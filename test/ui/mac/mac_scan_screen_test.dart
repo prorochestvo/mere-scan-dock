@@ -332,6 +332,14 @@ void main() {
     expect(s.pageCount, 0);
   });
 
+  screenTest('the buttons end at the right edge, the inspector at the top', (
+    t,
+  ) async {
+    await pumpScreen(t);
+    expect(t.getRect(find.byKey(const Key('saveAs'))).right, 1180 - 16);
+    expect(t.getTopLeft(find.byKey(const Key('address'))).dy, lessThan(120));
+  });
+
   screenTest('an error shows in a card that can be dismissed', (t) async {
     await pumpScreen(t);
     await t.enterText(find.byKey(const Key('address')), 'host:99999');

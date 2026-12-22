@@ -210,6 +210,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
                       Divider(height: 1, color: colors.line),
                       Expanded(
                         child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Expanded(child: _stage(colors)),
                             _inspector(colors),
@@ -280,10 +281,15 @@ class _MacScanScreenState extends State<MacScanScreen> {
                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
               ),
               const SizedBox(width: 12),
-              Flexible(
-                child: ScannerChip(state: _chipState, name: _s.scannerName),
+              // The chip takes the free space, so the buttons end at the
+              // right edge.
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ScannerChip(state: _chipState, name: _s.scannerName),
+                ),
               ),
-              const Spacer(),
+              const SizedBox(width: 12),
               _shortcutButton(
                 key: const Key('preview'),
                 label: 'Preview',
