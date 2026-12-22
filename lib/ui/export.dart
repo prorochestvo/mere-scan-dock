@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:file_selector/file_selector.dart';
 
@@ -55,21 +56,94 @@ class SaveDialogExporter implements PdfExporter {
   }
 }
 
-/// Copies [source] to [destination] through a temporary file and a rename,
-/// so a failure leaves any existing file at [destination] unchanged.
+/// Copies [from] to the path [to]. The seam lets tests fail a copy midway.
+typedef CopyStep = Future<void> Function(File from, String to);
+
+Future<void> _plainCopy(File from, String to) async {
+  await from.copy(to);
+}
+
+/// Copies [source] to [destination] through a unique staging file and a
+/// rename, so a failure leaves any existing file at [destination] unchanged.
 ///
-/// The macOS sandbox grants access to the chosen file only. When the
-/// temporary sibling is denied, the copy goes straight to [destination].
-Future<void> savePdfAtomically(File source, String destination) async {
-  final temp = File('$destination.part');
+/// The staging file is `<destination>.<random>.part`, created exclusively;
+/// only that file is deleted on failure. The macOS sandbox grants access to
+/// the chosen file only. When staging is denied (EPERM, EACCES), the copy goes
+/// straight to [destination]. An existing [destination] is first saved to a
+/// backup directory under [backupRoot] (default: the system temporary
+/// directory) and restored when the direct copy fails.
+Future<void> savePdfAtomically(
+  File source,
+  String destination, {
+  CopyStep copy = _plainCopy,
+  Directory? backupRoot,
+}) async {
+  File? staging;
   try {
-    await source.copy(temp.path);
-    await temp.rename(destination);
+    staging = await _createStaging(destination);
+    await source.copy(staging.path);
+    await staging.rename(destination);
+    return;
   } on FileSystemException catch (e) {
-    await _deleteQuietly(temp);
-    final code = e.osError?.errorCode;
-    if (code != 1 && code != 13) rethrow; // EPERM, EACCES
-    await source.copy(destination);
+    if (staging != null) await _deleteQuietly(staging);
+    if (!_isDenied(e)) rethrow;
+  }
+  await _copyDirect(source, destination, copy, backupRoot);
+}
+
+bool _isDenied(FileSystemException e) {
+  final code = e.osError?.errorCode;
+  return code == 1 || code == 13; // EPERM, EACCES
+}
+
+Future<File> _createStaging(String destination) async {
+  final random = Random.secure();
+  while (true) {
+    final tag = random.nextInt(1 << 32).toRadixString(16);
+    final file = File('$destination.$tag.part');
+    try {
+      await file.create(exclusive: true);
+      return file;
+    } on PathExistsException {
+      continue; // The name belongs to someone else; try another.
+    }
+  }
+}
+
+Future<void> _copyDirect(
+  File source,
+  String destination,
+  CopyStep copy,
+  Directory? backupRoot,
+) async {
+  final target = File(destination);
+  Directory? backupDir;
+  File? backup;
+  try {
+    if (await target.exists()) {
+      backupDir = await (backupRoot ?? Directory.systemTemp).createTemp(
+        'merescandock-backup-',
+      );
+      backup = await target.copy('${backupDir.path}/original');
+    }
+    try {
+      await copy(source, destination);
+    } on Object {
+      if (backup != null) {
+        await backup.copy(destination);
+      } else {
+        await _deleteQuietly(target);
+      }
+      rethrow;
+    }
+  } finally {
+    if (backupDir != null) {
+      try {
+        await backupDir.delete(recursive: true);
+      } on FileSystemException {
+        // The operating system clears temporary storage.
+      }
+    }
   }
 }
 

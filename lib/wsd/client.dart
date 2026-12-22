@@ -20,6 +20,7 @@ typedef WsdTrace = void Function(String event, [String? detail]);
 /// Accepts `host`, `host:port`, an IPv6 address (bare or in brackets, with
 /// an optional zone id such as `%en0`, and with an optional port after the
 /// brackets), or a full URL. A bare host gets port 3911 and path `/scanner`.
+/// A zone id is escaped once: `%en0` and `%25en0` give the same host.
 /// Throws [FormatException] when the input has no usable host or port.
 Uri scannerEndpoint(String input) {
   final s = input.trim();
@@ -47,22 +48,37 @@ Uri scannerEndpoint(String input) {
   } else {
     host = s;
   }
-  if (host.isEmpty || host.contains('/') || host.contains(' ')) {
+  if (host.isEmpty || _urlDelimiters.hasMatch(host)) {
     throw const FormatException('The host is not valid.');
   }
   final portNumber = port == null ? 3911 : int.tryParse(port);
   if (portNumber == null || portNumber < 1 || portNumber > 65535) {
     throw const FormatException('The port must be from 1 to 65535.');
   }
-  final bracketed = host.contains(':') ? '[${_zoneEscaped(host)}]' : host;
-  return _checkedUri('http://$bracketed:$portNumber/scanner');
+  if (host.contains(':')) {
+    return _checkedUri('http://[${_zoneEscaped(host)}]:$portNumber/scanner');
+  }
+  if (host.contains('%')) throw const FormatException('The host is not valid.');
+  return _checkedUri('http://$host:$portNumber/scanner');
 }
 
-/// Escapes the `%` of an IPv6 zone id as `%25`.
+/// Characters that end or split the authority of a URL, and whitespace.
+final _urlDelimiters = RegExp(r'[/?#@\\\s\[\]]');
+
+final _zoneId = RegExp(r'^[A-Za-z0-9._~-]+$');
+
+/// Escapes the `%` of an IPv6 zone id as `%25`. A zone that already starts
+/// with `25` after the `%` counts as escaped.
 String _zoneEscaped(String host) {
   final i = host.indexOf('%');
-  if (i < 0 || host.startsWith('25', i + 1)) return host;
-  return '${host.substring(0, i)}%25${host.substring(i + 1)}';
+  if (i < 0) return host;
+  final zone = host.startsWith('25', i + 1)
+      ? host.substring(i + 3)
+      : host.substring(i + 1);
+  if (!_zoneId.hasMatch(zone)) {
+    throw const FormatException('The zone id of the address is not valid.');
+  }
+  return '${host.substring(0, i)}%25$zone';
 }
 
 String _encodeZone(String url) {
@@ -75,9 +91,17 @@ String _encodeZone(String url) {
 }
 
 Uri _checkedUri(String text) {
-  final uri = Uri.parse(text);
-  if ((uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
-    throw const FormatException('Use an http or https address.');
+  final Uri uri;
+  try {
+    uri = Uri.parse(text);
+    if ((uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
+      throw const FormatException('Use an http or https address.');
+    }
+    if (uri.hasPort && (uri.port < 1 || uri.port > 65535)) {
+      throw const FormatException('The port must be from 1 to 65535.');
+    }
+  } on ArgumentError {
+    throw const FormatException('The address is not valid.');
   }
   return uri;
 }

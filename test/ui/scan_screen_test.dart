@@ -69,8 +69,8 @@ void main() {
       expect(find.text('Pages: $n'), findsOneWidget);
     }
     await t.tap(find.text('Done'));
-    await until(t, () => h.exporter.bytes != null);
-    expect(pdfPageCount(h.exporter.bytes!), 2);
+    await until(t, () => h.captured.bytes != null);
+    expect(pdfPageCount(h.captured.bytes!), 2);
     await until(t, () => _pages(t) == 0);
     expect(h.leftovers(), isEmpty);
   });

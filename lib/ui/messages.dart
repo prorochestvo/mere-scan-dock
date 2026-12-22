@@ -3,18 +3,32 @@ import 'dart:io';
 import '../document/document.dart';
 import '../wsd/wsd.dart';
 
+/// The operation that raised an error. The same error needs another text for
+/// each operation.
+enum ErrorContext { connect, scan, save }
+
 /// Returns the status text for [error]. The text says what to do next.
-String describeError(Object error) {
+String describeError(
+  Object error, {
+  ErrorContext context = ErrorContext.connect,
+}) {
   return switch (error) {
     ScanFailure f => _describeFailure(f),
+    WsdProtocolException() when context != ErrorContext.connect =>
+      'The scanner sent an unexpected reply. Scan the page again.',
     WsdProtocolException() =>
       'The address answers, but it does not look like a WS-Scan scanner. '
           'Check the address and the port.',
     ImageDecodeException() =>
       'The scanner returned a page that the app cannot read. Scan it again.',
     FormatException(:final message) => message,
-    FileSystemException(:final message) =>
+    FileSystemException(:final message) when context == ErrorContext.save =>
       'Cannot write the file: $message. Choose another place and save again.',
+    FileSystemException(:final message) when context == ErrorContext.scan =>
+      'Cannot store the scanned page: $message. Free some storage, then scan '
+          'the page again.',
+    FileSystemException(:final message) =>
+      'Cannot use the temporary storage: $message.',
     _ => 'Unexpected error: $error',
   };
 }

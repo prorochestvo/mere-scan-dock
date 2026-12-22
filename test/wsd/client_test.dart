@@ -54,6 +54,21 @@ void main() {
         );
       },
     );
+    test('a zone id is escaped once, raw or already escaped', () {
+      for (final input in [
+        'fe80::1%en0',
+        'fe80::1%25en0',
+        '[fe80::1%en0]',
+        '[fe80::1%25en0]:3911',
+        'http://[fe80::1%en0]:3911/scanner',
+        'http://[fe80::1%25en0]:3911/scanner',
+      ]) {
+        final uri = scannerEndpoint(input);
+        expect(uri.host, 'fe80::1%25en0', reason: input);
+        expect(uri.port, 3911, reason: input);
+        expect(uri.toString(), 'http://[fe80::1%25en0]:3911/scanner');
+      }
+    });
     test('loopback addresses', () {
       expect(scannerEndpoint('::1').toString(), 'http://[::1]:3911/scanner');
       expect(
@@ -68,6 +83,21 @@ void main() {
         ':3911',
         'host:0',
         'host:70000',
+        'http://host:70000/x',
+        'https://host:70000',
+        'http://host:0/x',
+        'http://[2001:db8::10]:70000/x',
+        '[2001:db8::10]:70000',
+        'printer?x',
+        'printer/x',
+        'printer#x',
+        'printer@x',
+        'printer?x:80',
+        'printer\\x',
+        'fe80::1%',
+        'fe80::1%en 0',
+        'fe80::1%en0/x',
+        'printer%en0',
         'host:abc',
         '[2001:db8::10',
         '[2001:db8::10]x',
