@@ -1,0 +1,131 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:merescandock/ui/app.dart';
+
+import '../wsd/fake_scanner.dart';
+import 'support.dart';
+
+void main() {
+  late FakeScanner fake;
+  late Directory root;
+  late SessionHarness h;
+  late CapturingExporter exporter;
+
+  setUp(() async {
+    HttpOverrides.global = null;
+    fake = await FakeScanner.start();
+    root = await Directory.systemTemp.createTemp('ui-test-');
+    exporter = CapturingExporter();
+    h = SessionHarness(
+      root,
+      store: MemoryStore('192.0.2.10'),
+      exporter: exporter,
+    );
+  });
+
+  tearDown(() async {
+    h.session.dispose();
+    await fake.close();
+    root.deleteSync(recursive: true);
+  });
+
+  Future<void> until(WidgetTester t, bool Function() done) async {
+    HttpOverrides.global = null;
+    for (var i = 0; i < 1000 && !done(); i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await t.pump();
+    }
+    expect(done(), isTrue, reason: 'timed out');
+  }
+
+  /// Runs [body] with the app in [layout], then lets the HTTP keep-alive
+  /// timer of the fake scanner end.
+  void appTest(
+    String name,
+    AppLayout layout,
+    Future<void> Function(WidgetTester t) body,
+  ) => testWidgets('$name (${layout.name})', (t) async {
+    t.view.physicalSize = layout == AppLayout.mac
+        ? const Size(1180, 740)
+        : const Size(390, 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(MereScanDockApp(dependencies: h.deps, layout: layout));
+    await t.pump();
+    await t.pump();
+    await body(t);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 20));
+  });
+
+  String addressText(WidgetTester t) =>
+      t.widget<TextField>(find.byKey(const Key('address'))).controller!.text;
+
+  int macPages(WidgetTester t) =>
+      int.parse(t.widget<Text>(find.byKey(const Key('pageCount'))).data!);
+
+  int iosPages(WidgetTester t) {
+    final badge = find.byKey(const Key('page-badge'));
+    return t.any(badge) ? int.parse(t.widget<Text>(badge).data!) : 0;
+  }
+
+  appTest('shows the remembered address', AppLayout.mac, (t) async {
+    await until(t, () => addressText(t) == '192.0.2.10');
+  });
+
+  appTest('shows the remembered address', AppLayout.ios, (t) async {
+    await t.tap(find.byKey(const Key('settings-button')));
+    await t.pumpAndSettle();
+    await until(t, () => addressText(t) == '192.0.2.10');
+  });
+
+  appTest('two pages then Save As builds a two-page PDF', AppLayout.mac, (
+    t,
+  ) async {
+    await t.enterText(
+      find.byKey(const Key('address')),
+      '127.0.0.1:${fake.endpoint.port}',
+    );
+    await t.tap(find.byKey(const Key('connect')));
+    await until(t, () => t.any(find.textContaining('Ready')));
+    for (var n = 1; n <= 2; n++) {
+      await t.tap(find.byKey(const Key('scan')));
+      await until(t, () => macPages(t) == n);
+    }
+    await t.tap(find.byKey(const Key('saveAs')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('saveConfirm')));
+    await until(t, () => exporter.bytes != null);
+    expect(pdfPageCount(exporter.bytes!), 2);
+    expect(macPages(t), 2);
+  });
+
+  appTest('two pages then Export builds a two-page PDF', AppLayout.ios, (
+    t,
+  ) async {
+    await t.tap(find.byKey(const Key('settings-button')));
+    await t.pumpAndSettle();
+    await t.enterText(
+      find.byKey(const Key('address')),
+      '127.0.0.1:${fake.endpoint.port}',
+    );
+    await t.tap(find.byKey(const Key('connect')));
+    await until(t, () => t.any(find.textContaining('Ready')));
+    await t.tap(find.byKey(const Key('settings-done')));
+    await t.pumpAndSettle();
+    for (var n = 1; n <= 2; n++) {
+      await t.tap(find.byKey(const Key('scan-button')));
+      await until(t, () => iosPages(t) == n);
+    }
+    await t.tap(find.text('Export'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('export-confirm')));
+    await until(t, () => exporter.bytes != null);
+    expect(pdfPageCount(exporter.bytes!), 2);
+    expect(iosPages(t), 2);
+  });
+}

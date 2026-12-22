@@ -1,11 +1,17 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import 'address_store.dart';
 import 'export.dart';
-import 'scan_screen.dart';
+import 'ios/ios_scan_screen.dart';
+import 'mac/mac_scan_screen.dart';
 import 'scan_session.dart';
+import 'theme.dart';
+
+/// The screen layout of the app.
+enum AppLayout { mac, ios }
 
 /// The share sheet anchor on iPad: [button] when it is non-empty and lies
 /// inside [window]; otherwise a small rectangle at the centre of [window],
@@ -40,31 +46,51 @@ Rect? globalRectOf(GlobalKey key) {
   return shareAnchor(button, window);
 }
 
-/// The application. [dependencies] default to the macOS platform parts.
+/// The application. [dependencies] default to the platform parts and
+/// [layout] defaults to the layout of the running platform.
 class MereScanDockApp extends StatefulWidget {
-  const MereScanDockApp({super.key, this.dependencies});
+  const MereScanDockApp({super.key, this.dependencies, this.layout});
 
   final SessionDependencies? dependencies;
+  final AppLayout? layout;
 
   @override
   State<MereScanDockApp> createState() => _MereScanDockAppState();
 }
 
-class _MereScanDockAppState extends State<MereScanDockApp> {
-  final _doneKey = GlobalKey();
+class _MereScanDockAppState extends State<MereScanDockApp>
+    with WidgetsBindingObserver {
+  final _exportKey = GlobalKey();
+
+  late final AppLayout _layout =
+      widget.layout ?? (Platform.isIOS ? AppLayout.ios : AppLayout.mac);
 
   late final ScanSession _session = ScanSession(
     widget.dependencies ??
         SessionDependencies(
           store: PreferencesAddressStore(),
           exporter: Platform.isIOS
-              ? ShareSheetExporter(origin: () => globalRectOf(_doneKey))
+              ? ShareSheetExporter(origin: () => globalRectOf(_exportKey))
               : SaveDialogExporter(),
         ),
   );
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      unawaited(_session.stopForBackground());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _session.dispose();
     super.dispose();
   }
@@ -73,8 +99,17 @@ class _MereScanDockAppState extends State<MereScanDockApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Mere Scan Dock',
-      theme: ThemeData(colorSchemeSeed: Colors.blueGrey),
-      home: ScanScreen(session: _session, doneKey: _doneKey),
+      debugShowCheckedModeBanner: false,
+      theme: lightTheme(),
+      darkTheme: darkTheme(),
+      themeMode: ThemeMode.system,
+      home: switch (_layout) {
+        AppLayout.mac => MacScanScreen(session: _session),
+        AppLayout.ios => IosScanScreen(
+          session: _session,
+          exportKey: _exportKey,
+        ),
+      },
     );
   }
 }

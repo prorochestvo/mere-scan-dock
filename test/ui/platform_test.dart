@@ -489,79 +489,86 @@ void main() {
       expect(done(), isTrue);
     }
 
-    String status(WidgetTester t) =>
-        t.widget<SelectableText>(find.byKey(const Key('status'))).data!;
+    bool connected(WidgetTester t) => t.any(find.byKey(const Key('area')));
+    bool hasRetry(WidgetTester t) => t.any(find.text('Retry'));
+    int pages(WidgetTester t) =>
+        int.parse(t.widget<Text>(find.byKey(const Key('pageCount'))).data!);
 
-    Future<void> choose(WidgetTester t, String key, String label) async {
-      await t.tap(find.byKey(Key(key)));
-      await t.pumpAndSettle();
-      await t.tap(find.text(label).last);
-      await t.pumpAndSettle();
-    }
+    /// Runs [body] in the macOS layout, then lets the HTTP keep-alive timer
+    /// of the fake scanner end.
+    void screenTest(String name, Future<void> Function(WidgetTester t) body) =>
+        testWidgets(name, (t) async {
+          t.view.physicalSize = const Size(1180, 740);
+          t.view.devicePixelRatio = 1;
+          addTearDown(t.view.reset);
+          await body(t);
+          await t.pumpWidget(const SizedBox());
+          await t.pump(const Duration(seconds: 20));
+        });
 
     Future<SessionHarness> pump(
       WidgetTester t, {
       ClientFactory? clientFactory,
     }) async {
       final h = SessionHarness(root, clientFactory: clientFactory);
-      await t.pumpWidget(MereScanDockApp(dependencies: h.deps));
+      addTearDown(h.session.dispose);
+      await t.pumpWidget(
+        MereScanDockApp(dependencies: h.deps, layout: AppLayout.mac),
+      );
       await t.pump();
       await t.enterText(find.byKey(const Key('address')), address());
-      await t.tap(find.text('Connect'));
-      await until(
-        t,
-        () =>
-            t.any(find.byKey(const Key('areaLimit'))) ||
-            t.any(find.byKey(const Key('retry'))),
-      );
+      await t.tap(find.byKey(const Key('connect')));
+      await until(t, () => connected(t) || hasRetry(t));
       return h;
     }
 
-    testWidgets('shows the time hint and hides oversize resolutions', (
-      t,
-    ) async {
+    screenTest('shows the time hint and hides oversize resolutions', (t) async {
       fake.resolutions = [150, 600, 1200];
       await pump(t);
       expect(
         find.text('This setting takes about 10 s per page.'),
         findsOneWidget,
       );
-      await choose(t, 'colorMode', 'Color');
-      await choose(t, 'resolution', '600 DPI');
+      await t.tap(find.text('Color'));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('resolution')));
+      await t.pumpAndSettle();
+      expect(find.text('1200 dpi'), findsNothing);
+      await t.tap(find.text('600 dpi').last);
+      await t.pumpAndSettle();
       expect(
         find.text('This setting takes about 4.5 min per page.'),
         findsOneWidget,
       );
-      await t.tap(find.byKey(const Key('resolution')));
-      await t.pumpAndSettle();
-      expect(find.text('1200 DPI'), findsNothing);
-      expect(find.text('150 DPI'), findsWidgets);
     });
 
-    testWidgets('shows Retry after a local network error', (t) async {
+    screenTest('shows Retry after a local network error', (t) async {
       await pump(t, clientFactory: _failFirst(_socket(65)));
-      expect(find.byKey(const Key('retry')), findsOneWidget);
-      expect(find.textContaining('Local network access'), findsOneWidget);
-      await t.tap(find.byKey(const Key('retry')));
-      await until(t, () => t.any(find.byKey(const Key('areaLimit'))));
-      expect(find.byKey(const Key('retry')), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.textContaining('Local network access'), findsWidgets);
+      await t.tap(find.text('Retry'));
+      await until(t, () => connected(t));
+      expect(find.text('Retry'), findsNothing);
     });
 
-    testWidgets('Retry connects with the edited address', (t) async {
+    screenTest('Retry connects with the edited address', (t) async {
       await pump(t, clientFactory: _failFirst(_socket(65)));
       await t.enterText(find.byKey(const Key('address')), '127.0.0.1:1');
-      await t.tap(find.byKey(const Key('retry')));
+      await t.tap(find.text('Retry'));
       // The old address would connect; the edited one is refused.
-      await until(t, () => status(t).contains('Cannot reach the scanner'));
-      expect(find.byKey(const Key('areaLimit')), findsNothing);
+      await until(
+        t,
+        () => t.any(find.textContaining('Cannot reach the scanner')),
+      );
+      expect(connected(t), isFalse);
     });
 
-    testWidgets('pausing the app stops the scan', (t) async {
+    screenTest('pausing the app stops the scan', (t) async {
       await pump(t);
-      await t.tap(find.text('Scan next page'));
-      await until(t, () => status(t).startsWith('1 page'));
+      await t.tap(find.byKey(const Key('scan')));
+      await until(t, () => pages(t) == 1);
       fake.stallAt = 1000;
-      await t.tap(find.text('Scan next page'));
+      await t.tap(find.byKey(const Key('scan')));
       await until(t, () => fake.stalled.isCompleted);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       // A paused binding builds no frames; resume it to read the screen.
@@ -573,7 +580,7 @@ void main() {
       ]) {
         t.binding.handleAppLifecycleStateChanged(state);
       }
-      await until(t, () => status(t).contains('background'));
+      await until(t, () => t.any(find.textContaining('background')));
       expect(fake.requestsFor('CancelJob'), hasLength(1));
     });
   });
