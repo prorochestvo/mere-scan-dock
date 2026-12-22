@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:merescandock/document/document.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:merescandock/trace.dart';
 import 'package:merescandock/ui/export.dart';
 import 'package:merescandock/ui/messages.dart';
@@ -52,7 +53,7 @@ void main() {
     });
   });
 
-  group('savePdfAtomically', () {
+  group('saveFileAtomically', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('export-test-'));
     tearDown(() => dir.deleteSync(recursive: true));
@@ -61,7 +62,7 @@ void main() {
       final src = File('${dir.path}/src.pdf')..writeAsStringSync('new');
       final dst = '${dir.path}/out.pdf';
       File(dst).writeAsStringSync('old');
-      await savePdfAtomically(src, dst);
+      await saveFileAtomically(src, dst);
       expect(File(dst).readAsStringSync(), 'new');
       expect(File('$dst.part').existsSync(), isFalse);
     });
@@ -70,7 +71,7 @@ void main() {
       final dst = '${dir.path}/out.pdf';
       File(dst).writeAsStringSync('old');
       await expectLater(
-        savePdfAtomically(File('${dir.path}/missing.pdf'), dst),
+        saveFileAtomically(File('${dir.path}/missing.pdf'), dst),
         throwsA(isA<FileSystemException>()),
       );
       expect(File(dst).readAsStringSync(), 'old');
@@ -81,7 +82,7 @@ void main() {
       final src = File('${dir.path}/src.pdf')..writeAsStringSync('new');
       final dst = '${dir.path}/out.pdf';
       final mine = File('$dst.part')..writeAsStringSync('mine');
-      await savePdfAtomically(src, dst);
+      await saveFileAtomically(src, dst);
       expect(File(dst).readAsStringSync(), 'new');
       expect(mine.readAsStringSync(), 'mine');
       expect(dir.listSync().map((e) => e.path), hasLength(3));
@@ -105,7 +106,7 @@ void main() {
         final src = File('${dir.path}/src.pdf')..writeAsStringSync('new');
         final dst = File('${locked.path}/out.pdf')..writeAsStringSync('old');
         lock();
-        await savePdfAtomically(src, dst.path, backupRoot: backups);
+        await saveFileAtomically(src, dst.path, backupRoot: backups);
         expect(dst.readAsStringSync(), 'new');
         expect(locked.listSync(), hasLength(1));
         expect(backups.listSync(), isEmpty);
@@ -115,7 +116,11 @@ void main() {
         final src = File('${dir.path}/src.pdf')..writeAsStringSync('new');
         lock();
         await expectLater(
-          savePdfAtomically(src, '${locked.path}/out.pdf', backupRoot: backups),
+          saveFileAtomically(
+            src,
+            '${locked.path}/out.pdf',
+            backupRoot: backups,
+          ),
           throwsA(isA<FileSystemException>()),
         );
         expect(locked.listSync(), isEmpty);
@@ -127,7 +132,7 @@ void main() {
         final dst = File('${locked.path}/out.pdf')..writeAsStringSync('old');
         lock();
         await expectLater(
-          savePdfAtomically(
+          saveFileAtomically(
             src,
             dst.path,
             backupRoot: backups,
@@ -149,7 +154,7 @@ void main() {
         lock();
         Object? error;
         try {
-          await savePdfAtomically(
+          await saveFileAtomically(
             src,
             dst.path,
             backupRoot: backups,
@@ -172,12 +177,174 @@ void main() {
     });
 
     test('the dialog exporter returns dismissed without a path', () async {
-      final exporter = SaveDialogExporter(pickPath: (_) async => null);
+      final exporter = SaveDialogExporter(pickPath: (_, _) async => null);
       final result = await exporter.export(
-        File('${dir.path}/none'),
-        suggestedName: 'scan.pdf',
+        [File('${dir.path}/none')],
+        format: ExportFormat.pdf,
+        names: const ['scan.pdf'],
       );
       expect(result, isA<ExportDismissed>());
+    });
+
+    group('dialog exporter', () {
+      File made(String name, String text) =>
+          File('${dir.path}/$name')..writeAsStringSync(text);
+
+      test(
+        'one file goes to the chosen path with the name and format',
+        () async {
+          final src = made('src.png', 'png-bytes');
+          final out = '${dir.path}/chosen.png';
+          String? askedName;
+          ExportFormat? askedFormat;
+          final exporter = SaveDialogExporter(
+            pickPath: (name, format) async {
+              askedName = name;
+              askedFormat = format;
+              return out;
+            },
+          );
+          final result = await exporter.export(
+            [src],
+            format: ExportFormat.png,
+            names: const ['scan.png'],
+          );
+          expect(askedName, 'scan.png');
+          expect(askedFormat, ExportFormat.png);
+          expect((result as ExportDone).where, out);
+          expect(File(out).readAsStringSync(), 'png-bytes');
+        },
+      );
+
+      test('several files go into the folder and never overwrite', () async {
+        final out = Directory('${dir.path}/out')..createSync();
+        File('${out.path}/scan 1.png').writeAsStringSync('old');
+        File('${out.path}/scan 1 (2).png').writeAsStringSync('old2');
+        final a = made('a', 'A');
+        final b = made('b', 'B');
+        final exporter = SaveDialogExporter(
+          pickDirectory: () async => out.path,
+        );
+        final result = await exporter.export(
+          [a, b],
+          format: ExportFormat.png,
+          names: const ['scan 1.png', 'scan 2.png'],
+        );
+        expect((result as ExportDone).where, out.path);
+        expect(File('${out.path}/scan 1.png').readAsStringSync(), 'old');
+        expect(File('${out.path}/scan 1 (2).png').readAsStringSync(), 'old2');
+        expect(File('${out.path}/scan 1 (3).png').readAsStringSync(), 'A');
+        expect(File('${out.path}/scan 2.png').readAsStringSync(), 'B');
+        expect(
+          out.listSync().map((e) => e.path).where((p) => p.endsWith('.part')),
+          isEmpty,
+        );
+      });
+
+      test('a dismissed folder panel saves nothing', () async {
+        final exporter = SaveDialogExporter(pickDirectory: () async => null);
+        final result = await exporter.export(
+          [made('a', 'A'), made('b', 'B')],
+          format: ExportFormat.jpeg,
+          names: const ['a.jpg', 'b.jpg'],
+        );
+        expect(result, isA<ExportDismissed>());
+      });
+
+      test('a dismissed save panel returns dismissed', () async {
+        final exporter = SaveDialogExporter(pickPath: (_, _) async => null);
+        final result = await exporter.export(
+          [made('a', 'A')],
+          format: ExportFormat.jpeg,
+          names: const ['a.jpg'],
+        );
+        expect(result, isA<ExportDismissed>());
+      });
+
+      test(
+        'a partial failure reports the failed name and saved count',
+        () async {
+          final out = Directory('${dir.path}/out2')..createSync();
+          final exporter = SaveDialogExporter(
+            pickDirectory: () async => out.path,
+          );
+          final a = made('a', 'A');
+          final missing = File('${dir.path}/missing');
+          try {
+            await exporter.export(
+              [a, missing, a],
+              format: ExportFormat.png,
+              names: const ['one.png', 'two.png', 'three.png'],
+            );
+            fail('expected ExportFailure');
+          } on ExportFailure catch (e) {
+            expect(e.failedName, 'two.png');
+            expect(e.savedCount, 1);
+            expect(e.cause, isA<FileSystemException>());
+          }
+          expect(File('${out.path}/one.png').existsSync(), isTrue);
+          expect(File('${out.path}/two.png').existsSync(), isFalse);
+        },
+      );
+
+      test(
+        'a single-file failure is an ExportFailure with zero saved',
+        () async {
+          final exporter = SaveDialogExporter(
+            pickPath: (_, _) async => '${dir.path}/out.pdf',
+          );
+          await expectLater(
+            exporter.export(
+              [File('${dir.path}/missing')],
+              format: ExportFormat.pdf,
+              names: const ['scan.pdf'],
+            ),
+            throwsA(
+              isA<ExportFailure>()
+                  .having((e) => e.savedCount, 'savedCount', 0)
+                  .having((e) => e.failedName, 'failedName', 'scan.pdf'),
+            ),
+          );
+        },
+      );
+    });
+
+    group('share exporter files', () {
+      test(
+        'shares all files with names and the MIME type of the format',
+        () async {
+          final params = <ShareParams>[];
+          final exporter = ShareSheetExporter(
+            share: (p) async {
+              params.add(p);
+              return ShareResult('x', ShareResultStatus.success);
+            },
+          );
+          final result = await exporter.export(
+            [File('${dir.path}/a'), File('${dir.path}/b')],
+            format: ExportFormat.jpeg,
+            names: const ['s 1.jpg', 's 2.jpg'],
+          );
+          expect(result, isA<ExportDone>());
+          expect(params.single.files!.map((f) => f.mimeType), [
+            'image/jpeg',
+            'image/jpeg',
+          ]);
+          expect(params.single.fileNameOverrides, ['s 1.jpg', 's 2.jpg']);
+        },
+      );
+
+      test('a share error becomes an ExportFailure', () async {
+        final exporter = ShareSheetExporter(share: (_) async => throw 'boom');
+        await expectLater(
+          exporter.export(
+            [File('${dir.path}/a')],
+            format: ExportFormat.png,
+            names: const ['a.png'],
+          ),
+          throwsA(isA<ExportFailure>()),
+        );
+      });
     });
   });
 

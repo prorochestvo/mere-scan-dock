@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:merescandock/document/document.dart';
 import 'package:merescandock/trace.dart';
 import 'package:merescandock/ui/address_store.dart';
 import 'package:merescandock/ui/export.dart';
@@ -21,19 +22,23 @@ class MemoryStore implements AddressStore {
 }
 
 /// Keeps the exported PDF bytes in memory.
-class CapturingExporter implements PdfExporter {
+class CapturingExporter implements DocumentExporter {
   Uint8List? bytes;
   Object? failWith;
   bool dismiss = false;
   int calls = 0;
 
   @override
-  Future<ExportResult> export(File pdf, {required String suggestedName}) async {
+  Future<ExportResult> export(
+    List<File> files, {
+    required ExportFormat format,
+    required List<String> names,
+  }) async {
     calls++;
     if (failWith != null) throw failWith!;
     if (dismiss) return const ExportDismissed();
-    bytes = pdf.readAsBytesSync();
-    return ExportDone('/example/$suggestedName');
+    bytes = files.single.readAsBytesSync();
+    return ExportDone('/example/${names.single}');
   }
 }
 
@@ -60,7 +65,7 @@ class SessionHarness {
   SessionHarness(
     this.root, {
     MemoryStore? store,
-    PdfExporter? exporter,
+    DocumentExporter? exporter,
     ClientFactory? clientFactory,
     Future<Directory> Function()? tempRoot,
     Future<DebugTrace?> Function()? openTrace,
@@ -85,7 +90,7 @@ class SessionHarness {
 
   final Directory root;
   final MemoryStore store;
-  final PdfExporter exporter;
+  final DocumentExporter exporter;
   final FakeWakelock wakelock;
   CapturingExporter get captured => exporter as CapturingExporter;
   late final SessionDependencies deps;
@@ -109,18 +114,22 @@ List<(double, double)> pdfMediaBoxes(Uint8List pdf) =>
     }).toList();
 
 /// An exporter that waits for [release] and records what it saw.
-class GatedExporter implements PdfExporter {
+class GatedExporter implements DocumentExporter {
   final started = Completer<void>();
   final release = Completer<void>();
   int calls = 0;
   bool pdfExistedWhileWaiting = false;
 
   @override
-  Future<ExportResult> export(File pdf, {required String suggestedName}) async {
+  Future<ExportResult> export(
+    List<File> files, {
+    required ExportFormat format,
+    required List<String> names,
+  }) async {
     calls++;
     started.complete();
     await release.future;
-    pdfExistedWhileWaiting = pdf.existsSync();
+    pdfExistedWhileWaiting = files.single.existsSync();
     return const ExportDone('/example/scan.pdf');
   }
 }

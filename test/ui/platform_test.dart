@@ -89,7 +89,7 @@ void main() {
   String address() => '127.0.0.1:${fake.endpoint.port}';
 
   Future<SessionHarness> connected({
-    PdfExporter? exporter,
+    DocumentExporter? exporter,
     ClientFactory? clientFactory,
   }) async {
     final h = SessionHarness(

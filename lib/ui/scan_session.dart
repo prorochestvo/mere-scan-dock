@@ -64,7 +64,7 @@ class SessionDependencies {
        openTrace = openTrace ?? DebugTrace.open;
 
   final AddressStore store;
-  final PdfExporter exporter;
+  final DocumentExporter exporter;
   final ClientFactory clientFactory;
   final Future<Directory> Function() tempRoot;
   final Future<DebugTrace?> Function() openTrace;
@@ -363,8 +363,9 @@ class ScanSession extends ChangeNotifier {
       if (_disposed) return;
       _setStatus('Saving the PDF.');
       final result = await _deps.exporter.export(
-        pdf,
-        suggestedName: 'scan.pdf',
+        [pdf],
+        format: ExportFormat.pdf,
+        names: const ['scan.pdf'],
       );
       switch (result) {
         case ExportDone(:final where):
@@ -385,7 +386,7 @@ class ScanSession extends ChangeNotifier {
       if (!_disposed) {
         _phase = SessionPhase.ready;
         _setStatus(
-          '${describeError(e, context: ErrorContext.save)} '
+          '${describeError(e is ExportFailure ? e.cause : e, context: ErrorContext.save)} '
           'The pages are kept.',
           error: true,
         );
