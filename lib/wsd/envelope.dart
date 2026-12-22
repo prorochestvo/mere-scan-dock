@@ -17,6 +17,7 @@ abstract final class ScanAction {
   static const getScannerElements = '${Ns.sca}/GetScannerElements';
   static const createScanJob = '${Ns.sca}/CreateScanJob';
   static const retrieveImage = '${Ns.sca}/RetrieveImage';
+  static const cancelJob = '${Ns.sca}/CancelJob';
 }
 
 /// Returns a fresh `urn:uuid:` identifier (random version 4 UUID).

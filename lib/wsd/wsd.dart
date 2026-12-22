@@ -3,6 +3,7 @@ library;
 
 export 'client.dart';
 export 'envelope.dart';
+export 'errors.dart';
 export 'model.dart';
 export 'mtom.dart';
 export 'scan_page.dart';

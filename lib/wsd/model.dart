@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:xml/xml.dart';
 
 import 'envelope.dart';
+import 'errors.dart';
 
 /// Platen capabilities from `ScannerConfiguration`.
 class ScannerCapabilities {
@@ -10,6 +13,8 @@ class ScannerCapabilities {
     required this.resolutions,
     required this.maxWidth,
     required this.maxHeight,
+    this.brightnessSupported = false,
+    this.contrastSupported = false,
   });
 
   /// Advertised `FormatValue` entries, in device order.
@@ -24,6 +29,8 @@ class ScannerCapabilities {
   /// Platen maximum size in thousandths of an inch.
   final int maxWidth;
   final int maxHeight;
+  final bool brightnessSupported;
+  final bool contrastSupported;
 
   /// Formats in order of preference.
   static const preferredFormats = [
@@ -75,6 +82,12 @@ class ScannerCapabilities {
       resolutions: both,
       maxWidth: maxW,
       maxHeight: maxH,
+      brightnessSupported:
+          scaText(scaFind(config, 'DeviceSettings'), 'BrightnessSupported') ==
+          'true',
+      contrastSupported:
+          scaText(scaFind(config, 'DeviceSettings'), 'ContrastSupported') ==
+          'true',
     );
   }
 }
@@ -87,6 +100,8 @@ class ScanSettings {
     required this.resolution,
     required this.width,
     required this.height,
+    this.brightness,
+    this.contrast,
   });
 
   final String format;
@@ -96,6 +111,39 @@ class ScanSettings {
   /// Scan area in thousandths of an inch, from the platen origin.
   final int width;
   final int height;
+  final int? brightness;
+  final int? contrast;
+
+  factory ScanSettings.checked(
+    ScannerCapabilities caps, {
+    String? format,
+    String? colorMode,
+    int? resolution,
+    int? width,
+    int? height,
+    int? brightness,
+    int? contrast,
+  }) {
+    final base = ScanSettings.defaults(caps);
+    final color = colorMode ?? base.colorMode;
+    final dpi = resolution ?? base.resolution;
+    if (!caps.colorModes.contains(color) || !caps.resolutions.contains(dpi)) {
+      throw InvalidScanArguments(
+        'unsupported color mode $color or resolution $dpi',
+      );
+    }
+    return ScanSettings(
+      format: format ?? base.format,
+      colorMode: color,
+      resolution: dpi,
+      width: (width ?? base.width).clamp(1, caps.maxWidth),
+      height: (height ?? base.height).clamp(1, caps.maxHeight),
+      brightness: caps.brightnessSupported
+          ? brightness?.clamp(-1000, 1000)
+          : null,
+      contrast: caps.contrastSupported ? contrast?.clamp(-1000, 1000) : null,
+    );
+  }
 
   /// Selects Gray at 150 DPI on the full platen, or the first supported
   /// values when a default is unavailable.
@@ -176,19 +224,65 @@ class ScanJob {
 
 /// One scanned page as returned by the scanner.
 class ScannedPage {
-  const ScannedPage({
+  /// Wraps in-memory image bytes.
+  ScannedPage({
     required this.job,
     required this.settings,
     required this.contentType,
-    required this.bytes,
-  });
+    required List<int> bytes,
+  }) : _bytes = bytes,
+       file = null;
+
+  /// Wraps an image streamed to [file]. The caller owns and deletes the file.
+  ScannedPage.file({
+    required this.job,
+    required this.settings,
+    required this.contentType,
+    required File this.file,
+  }) : _bytes = null;
 
   final ScanJob job;
   final ScanSettings settings;
   final String? contentType;
-  final List<int> bytes;
+  final List<int>? _bytes;
+
+  /// The image file when the page was streamed to disk, else null.
+  final File? file;
+
+  /// The image bytes. Reads the whole file when the page is file-backed.
+  List<int> get bytes => _bytes ?? file!.readAsBytesSync();
 
   /// Effective resolution: final parameters first, then the request.
   int get dpiX => job.resolutionX ?? settings.resolution;
   int get dpiY => job.resolutionY ?? job.resolutionX ?? settings.resolution;
+}
+
+/// Values from `ScannerStatus`.
+class ScannerStatus {
+  const ScannerStatus({required this.state, this.reasons = const []});
+
+  final String state;
+  final List<String> reasons;
+
+  factory ScannerStatus.parse(XmlElement response) {
+    final status = scaFind(response, 'ScannerStatus');
+    final state = scaText(status, 'ScannerState');
+    if (status == null || state == null) {
+      throw WsdProtocolException('ScannerStatus is missing');
+    }
+    return ScannerStatus(
+      state: state,
+      reasons: [
+        for (final r in status.findAllElements(
+          'ScannerStateReason',
+          namespace: Ns.sca,
+        ))
+          r.innerText.trim(),
+      ],
+    );
+  }
+
+  @override
+  String toString() =>
+      reasons.isEmpty ? state : '$state (${reasons.join(', ')})';
 }

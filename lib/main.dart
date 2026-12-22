@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'document/pdf_document.dart';
 import 'trace.dart';
@@ -55,10 +56,19 @@ class _ScanScreenState extends State<ScanScreen> {
     try {
       final t = trace = await DebugTrace.open();
       client = WsdClient(scannerEndpoint(input), trace: t.call);
-      final page = await scanOnePage(client);
+      final page = await scanOnePage(
+        client,
+        tempDir: await getTemporaryDirectory(),
+      );
       final dir = await Directory.systemTemp.createTemp('scan');
-      final processed = await processPage(page, directory: dir, index: 0);
-      final pdf = await buildPdf([processed]);
+      final Uint8List pdf;
+      try {
+        final processed = await processPage(page, directory: dir, index: 0);
+        pdf = await buildPdf([processed]);
+      } finally {
+        page.file?.deleteSync();
+        dir.deleteSync(recursive: true);
+      }
       setState(() {
         _pdf = pdf;
         _status = 'Scan complete. Trace: ${t.file.path}';
