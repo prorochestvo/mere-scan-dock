@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:merescandock/document/document.dart';
+import 'package:merescandock/ui/export.dart';
+import 'package:merescandock/ui/scan_progress.dart';
 import 'package:merescandock/wsd/wsd.dart';
 import 'package:merescandock/ui/scan_session.dart';
 
@@ -45,8 +47,8 @@ void main() {
     expect(h.session.resolution, 150);
   });
 
-  test('two pages then Done export a two-page PDF in scan order and clear the '
-      'session', () async {
+  test('two pages then Done export a two-page PDF in scan order and keep the '
+      'pages', () async {
     await connect();
     var served = 0; // The fake counts pages per job; each scan is one job.
     fake.pageImage = (_) => ++served == 1
@@ -57,37 +59,57 @@ void main() {
     await h.session.scanNextPage();
     await h.session.scanNextPage();
     expect(h.session.pageCount, 2, reason: h.session.status);
-    await h.session.done();
+    await h.session.exportPdf();
     final bytes = exporter.bytes!;
     expect(pdfPageCount(bytes), 2);
     final boxes = pdfMediaBoxes(bytes);
     expect(boxes, hasLength(2));
     expect(boxes[0].$1, greaterThan(boxes[1].$1), reason: '$boxes');
-    expect(h.session.pageCount, 0);
+    expect(h.session.pageCount, 2);
     expect(h.session.status, contains('Saved to'));
-    expect(h.leftovers(), isEmpty);
+    expect(_exportDirs(h), isEmpty);
   });
 
-  test('discard deletes the pages and the files', () async {
+  test('new document deletes the pages and the files', () async {
     await connect();
     await h.session.scanNextPage();
     expect(h.leftovers(), isNotEmpty);
-    h.session.discard();
+    h.session.newDocument();
     expect(h.session.pageCount, 0);
     expect(h.leftovers(), isEmpty);
+  });
+
+  test('page file paths never repeat across deletes, previews and a new '
+      'document', () async {
+    await connect();
+    final paths = <String>{};
+    void take(String path) {
+      expect(paths.add(path), isTrue, reason: 'reused: $path');
+    }
+
+    await h.session.scanNextPage();
+    take(h.session.pages.last.file.path);
+    await h.session.preview();
+    take(h.session.previewPage!.file.path);
+    h.session.removePage(0);
+    await h.session.scanNextPage();
+    take(h.session.pages.last.file.path);
+    h.session.newDocument();
+    await h.session.scanNextPage();
+    take(h.session.pages.last.file.path);
   });
 
   test('a failed export keeps the pages and reports the error', () async {
     await connect();
     await h.session.scanNextPage();
     exporter.failWith = const FileSystemException('disk full');
-    await h.session.done();
+    await h.session.exportPdf();
     expect(h.session.pageCount, 1);
     expect(h.session.statusIsError, isTrue);
     expect(h.session.status, contains('The pages are kept'));
     expect(h.session.phase, SessionPhase.ready);
     exporter.failWith = null;
-    await h.session.done();
+    await h.session.exportPdf();
     expect(pdfPageCount(exporter.bytes!), 1);
   });
 
@@ -95,7 +117,7 @@ void main() {
     await connect();
     await h.session.scanNextPage();
     exporter.dismiss = true;
-    await h.session.done();
+    await h.session.exportPdf();
     expect(h.session.pageCount, 1);
     expect(h.session.status, contains('pages are kept'));
   });
@@ -268,7 +290,7 @@ void main() {
         final s = SessionHarness(root, exporter: gated);
         await s.session.connect(address());
         await s.session.scanNextPage();
-        final done = s.session.done();
+        final done = s.session.exportPdf();
         await gated.started.future;
         s.session.dispose();
         gated.release.complete();
@@ -283,7 +305,7 @@ void main() {
       final s = SessionHarness(root, exporter: gated);
       await s.session.connect(address());
       await s.session.scanNextPage();
-      final done = s.session.done();
+      final done = s.session.exportPdf();
       s.session.dispose();
       await done;
       expect(gated.calls, 0);
@@ -415,6 +437,281 @@ void main() {
     s.session.dispose();
   });
 
+  group('preview', () {
+    test('scans at the lowest resolution and is not a document page', () async {
+      fake.resolutions = [75, 150, 300];
+      await connect();
+      h.session.setTonal(const TonalAdjustment(brightness: 0.2));
+      final kinds = <ScanKind?>[];
+      h.session.addListener(() => kinds.add(h.session.scanKind));
+      await h.session.preview();
+      expect(h.session.previewPage, isNotNull, reason: h.session.status);
+      expect(h.session.pageCount, 0);
+      expect(kinds, contains(ScanKind.preview));
+      expect(h.session.scanKind, isNull);
+      final create = fake.requestsFor('CreateScanJob').single;
+      expect(create, contains('>75<'));
+      expect(create, contains('Grayscale8'));
+    });
+
+    test('a second preview deletes the first file', () async {
+      await connect();
+      await h.session.preview();
+      final first = h.session.previewPage!.file;
+      await h.session.preview();
+      expect(first.existsSync(), isFalse);
+      expect(h.session.previewPage!.file.existsSync(), isTrue);
+    });
+
+    test('a real page, a selection and a new document clear it', () async {
+      await connect();
+      await h.session.scanNextPage();
+      await h.session.preview();
+      final file = h.session.previewPage!.file;
+      h.session.select(0);
+      expect(h.session.previewPage, isNull);
+      expect(file.existsSync(), isFalse);
+      await h.session.preview();
+      await h.session.scanNextPage();
+      expect(h.session.previewPage, isNull);
+      expect(h.session.pageCount, 2);
+      await h.session.preview();
+      h.session.newDocument();
+      expect(h.session.previewPage, isNull);
+      expect(h.leftovers(), isEmpty);
+    });
+
+    test('Retry after a failed preview scans a preview', () async {
+      final failing = SessionHarness(
+        root,
+        clientFactory: (e, t) =>
+            FlakyScan(e, const SocketException('x', osError: OSError('', 65))),
+      );
+      addTearDown(failing.session.dispose);
+      await failing.session.connect(address());
+      await failing.session.preview();
+      expect(failing.session.canRetry, isTrue);
+      expect(failing.session.localNetworkDenied, isTrue);
+      await failing.session.retry();
+      expect(failing.session.previewPage, isNotNull);
+      expect(failing.session.pageCount, 0);
+    });
+
+    test('dispose during a preview leaves no files', () async {
+      await connect();
+      fake.stallAt = 1000;
+      final scan = h.session.preview();
+      await fake.stalled.future;
+      h.session.dispose();
+      await scan;
+      expect(h.leftovers(), isEmpty);
+    });
+  });
+
+  group('progress', () {
+    late DateTime clock;
+    late StagedClient client;
+    late SessionHarness p;
+
+    setUp(() async {
+      clock = DateTime.utc(2026, 12, 22);
+      p = SessionHarness(
+        root,
+        now: () => clock,
+        clientFactory: (e, t) => client = StagedClient(e),
+      );
+      addTearDown(p.session.dispose);
+      await p.session.connect(address());
+    });
+
+    Future<void> ticks() => Future<void>.delayed(
+      progressInterval * 2 + const Duration(milliseconds: 50),
+    );
+
+    test('goes through the stages and notifies only on change', () async {
+      var notified = 0;
+      p.session.addListener(() => notified++);
+      final scan = p.session.scanNextPage();
+      await client.jobCreated.future;
+      expect(p.session.progress!.stage, ScanStage.starting);
+      expect(p.session.progressTimerActive, isTrue);
+      client.send(0);
+      await ticks();
+      expect(p.session.progress!.stage, ScanStage.starting);
+      // Nothing changed: the timer stays silent.
+      final before = notified;
+      await ticks();
+      expect(notified, before);
+      clock = clock.add(const Duration(seconds: 10));
+      client.send(5000);
+      await ticks();
+      final mid = p.session.progress!;
+      expect(mid.stage, ScanStage.transferring);
+      expect(mid.fraction, closeTo(0.5, 0.001));
+      expect(notified, greaterThan(before));
+      client.send(10000);
+      await ticks();
+      expect(p.session.progress!.stage, ScanStage.finishing);
+      client.finish.complete();
+      await scan;
+      expect(p.session.progress, isNull);
+      expect(p.session.progressTimerActive, isFalse);
+      final after = notified;
+      await ticks();
+      expect(notified, after);
+    });
+
+    test('dispose cancels the timer', () async {
+      final scan = p.session.scanNextPage();
+      await client.jobCreated.future;
+      expect(p.session.progressTimerActive, isTrue);
+      p.session.dispose();
+      expect(p.session.progressTimerActive, isFalse);
+      client.finish.complete();
+      await scan;
+    });
+  });
+
+  group('edits', () {
+    test('run in ready and scanning, not while saving', () async {
+      await connect();
+      await h.session.scanNextPage();
+      await h.session.scanNextPage();
+      h.session.rotate(0);
+      expect(h.session.pages[0].quarterTurns, 1);
+      h.session.reorder(0, 2);
+      expect(h.session.pages[1].quarterTurns, 1);
+      fake.stallAt = 1000;
+      final scan = h.session.scanNextPage();
+      await fake.stalled.future;
+      h.session.removePage(0);
+      expect(h.session.pageCount, 1);
+      await h.session.cancel();
+      await scan;
+      expect(h.session.pageCount, 1);
+      fake.stallAt = null;
+
+      final gated = GatedExporter();
+      final s = SessionHarness(root, exporter: gated);
+      addTearDown(s.session.dispose);
+      await s.session.connect(address());
+      await s.session.scanNextPage();
+      final done = s.session.exportPdf();
+      await gated.started.future;
+      s.session.removePage(0);
+      s.session.rotate(0);
+      expect(s.session.pageCount, 1);
+      expect(s.session.pages.single.quarterTurns, 0);
+      gated.release.complete();
+      await done;
+    });
+
+    test(
+      'a page that completes during a scan is appended at the end',
+      () async {
+        await connect();
+        await h.session.scanNextPage();
+        await h.session.scanNextPage();
+        h.session.reorder(0, 2);
+        await h.session.scanNextPage();
+        expect(h.session.pageCount, 3);
+        expect(h.session.selectedPage, 2);
+      },
+    );
+  });
+
+  group('export', () {
+    late RecordingExporter rec;
+    late SessionHarness e;
+
+    setUp(() async {
+      rec = RecordingExporter();
+      e = SessionHarness(root, exporter: rec);
+      addTearDown(e.session.dispose);
+      await e.session.connect(address());
+      await e.session.scanNextPage();
+      await e.session.scanNextPage();
+    });
+
+    test('PNG all pages gives numbered names', () async {
+      await e.session.export(
+        const ExportOptions(format: ExportFormat.png, baseName: 'Doc'),
+      );
+      expect(rec.names, ['Doc 1.png', 'Doc 2.png']);
+      expect(rec.sizes.every((n) => n > 0), isTrue);
+      expect(e.session.pageCount, 2);
+      expect(e.leftovers().where((f) => f.path.contains('export-')), isEmpty);
+    });
+
+    test('JPEG selected page gives one file', () async {
+      e.session.select(1);
+      await e.session.export(
+        const ExportOptions(
+          format: ExportFormat.jpeg,
+          scope: ExportScope.selected,
+          baseName: 'Doc',
+        ),
+      );
+      expect(rec.names, ['Doc.jpg']);
+    });
+
+    test('PDF uses all pages even with the selected scope', () async {
+      e.session.select(0);
+      await e.session.export(
+        const ExportOptions(
+          format: ExportFormat.pdf,
+          scope: ExportScope.selected,
+          baseName: 'a/b:c\\d ',
+        ),
+      );
+      expect(rec.names, ['a-b-c-d.pdf']);
+      expect(rec.pdfPages, 2);
+    });
+
+    test('an empty name falls back to the dated default', () async {
+      await e.session.export(
+        const ExportOptions(format: ExportFormat.pdf, baseName: '  '),
+      );
+      expect(rec.names.single, '${e.session.documentName}.pdf');
+      expect(e.session.documentName, matches(r'^Scan \d{4}-\d{2}-\d{2}$'));
+    });
+
+    test('ExportFailure gives one message and keeps the pages', () async {
+      rec.failWith = const ExportFailure(
+        failedName: 'Doc 2.png',
+        savedCount: 1,
+        cause: FileSystemException('disk full'),
+      );
+      await e.session.export(
+        const ExportOptions(format: ExportFormat.png, baseName: 'Doc'),
+      );
+      expect(e.session.statusIsError, isTrue);
+      expect(
+        e.session.status,
+        startsWith('Saved 1 of 2 files. Doc 2.png was not saved.'),
+      );
+      expect(e.session.status, contains('disk full'));
+      expect(e.session.pageCount, 2);
+      expect(e.session.phase, SessionPhase.ready);
+    });
+  });
+
+  test('a new document clears pages and name', () async {
+    await connect();
+    h.session.documentName = 'Taxes';
+    await h.session.scanNextPage();
+    h.session.newDocument();
+    expect(h.session.pageCount, 0);
+    expect(h.session.documentName, startsWith('Scan '));
+    expect(h.leftovers(), isEmpty);
+  });
+
+  test('scannerName is the device name, else the host', () async {
+    expect(h.session.scannerName, isNull);
+    await connect();
+    expect(h.session.scannerName, 'Fake Scanner');
+  });
+
   test('an unexpected reply while scanning is not the connect text', () async {
     await connect();
     fake.retrieveFaultSubcode = 'ClientErrorNoImagesAvailable';
@@ -425,4 +722,85 @@ void main() {
       'The scanner sent an unexpected reply. Scan the page again.',
     );
   });
+}
+
+List<FileSystemEntity> _exportDirs(SessionHarness h) =>
+    h.leftovers().where((e) => e.path.contains('export-')).toList();
+
+/// Fails the first scan with [error], then scans normally.
+class FlakyScan extends WsdClient {
+  FlakyScan(super.endpoint, this.error) : super(busyRetryDelays: const []);
+  final Object error;
+  bool failed = false;
+
+  @override
+  Future<ScannedPage?> scanPage(
+    ScanSettings settings, {
+    required String jobName,
+    required Directory tempDir,
+    void Function(ScanJob job)? onJob,
+    void Function(int receivedBytes)? onProgress,
+  }) {
+    if (!failed) {
+      failed = true;
+      throw UnknownJobOutcome(ScanTransportFailure(error));
+    }
+    return super.scanPage(settings, jobName: jobName, tempDir: tempDir);
+  }
+}
+
+/// Reports a job of 10000 expected bytes, then the bytes that the test sends.
+class StagedClient extends WsdClient {
+  StagedClient(super.endpoint) : super(busyRetryDelays: const []);
+  final jobCreated = Completer<void>();
+  final finish = Completer<void>();
+  void Function(int)? _onProgress;
+
+  void send(int bytes) => _onProgress!(bytes);
+
+  @override
+  Future<ScannedPage?> scanPage(
+    ScanSettings settings, {
+    required String jobName,
+    required Directory tempDir,
+    void Function(ScanJob job)? onJob,
+    void Function(int receivedBytes)? onProgress,
+  }) async {
+    _onProgress = onProgress;
+    onJob?.call(
+      const ScanJob(
+        jobId: '1',
+        jobToken: 't',
+        numberOfLines: 100,
+        bytesPerLine: 100,
+      ),
+    );
+    jobCreated.complete();
+    onProgress?.call(0);
+    await finish.future;
+    return super.scanPage(settings, jobName: jobName, tempDir: tempDir);
+  }
+}
+
+/// Records the names and sizes of exported files.
+class RecordingExporter implements DocumentExporter {
+  List<String> names = [];
+  List<int> sizes = [];
+  int pdfPages = 0;
+  Object? failWith;
+
+  @override
+  Future<ExportResult> export(
+    List<File> files, {
+    required ExportFormat format,
+    required List<String> names,
+  }) async {
+    if (failWith != null) throw failWith!;
+    this.names = names;
+    sizes = [for (final f in files) f.lengthSync()];
+    if (format == ExportFormat.pdf) {
+      pdfPages = pdfPageCount(files.single.readAsBytesSync());
+    }
+    return ExportDone('/example');
+  }
 }

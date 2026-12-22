@@ -71,7 +71,12 @@ void main() {
     await t.tap(find.text('Done'));
     await until(t, () => h.captured.bytes != null);
     expect(pdfPageCount(h.captured.bytes!), 2);
-    await until(t, () => _pages(t) == 0);
+    await until(t, () => _status(t).contains('Saved to'));
+    expect(_pages(t), 2);
+    expect(h.leftovers().where((e) => e.path.contains('export-')), isEmpty);
+    await t.tap(find.text('Discard'));
+    await t.pump();
+    expect(_pages(t), 0);
     expect(h.leftovers(), isEmpty);
   });
 
