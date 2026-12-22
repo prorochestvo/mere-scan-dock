@@ -20,6 +20,63 @@ void main() {
         'http://[2001:db8::10]:3911/scanner',
       );
     });
+    test('host:port keeps the port', () {
+      expect(
+        scannerEndpoint('192.0.2.10:8080').toString(),
+        'http://192.0.2.10:8080/scanner',
+      );
+      expect(
+        scannerEndpoint('printer.example.invalid:8080').toString(),
+        'http://printer.example.invalid:8080/scanner',
+      );
+    });
+    test('bracketed IPv6 with and without a port', () {
+      expect(
+        scannerEndpoint('[2001:db8::10]').toString(),
+        'http://[2001:db8::10]:3911/scanner',
+      );
+      expect(
+        scannerEndpoint('[2001:db8::10]:8080').toString(),
+        'http://[2001:db8::10]:8080/scanner',
+      );
+    });
+    test(
+      'IPv6 zone id is escaped as %25 (dart:io decodes it when connecting)',
+      () {
+        for (final input in ['2001:db8::10%en0', '[2001:db8::10%en0]']) {
+          final uri = scannerEndpoint(input);
+          expect(uri.toString(), 'http://[2001:db8::10%25en0]:3911/scanner');
+          expect(uri.host, '2001:db8::10%25en0');
+        }
+        expect(
+          scannerEndpoint('http://[2001:db8::10%en0]:8080/wsd').host,
+          '2001:db8::10%25en0',
+        );
+      },
+    );
+    test('loopback addresses', () {
+      expect(scannerEndpoint('::1').toString(), 'http://[::1]:3911/scanner');
+      expect(
+        scannerEndpoint('127.0.0.1:9').toString(),
+        'http://127.0.0.1:9/scanner',
+      );
+    });
+    test('invalid input throws FormatException', () {
+      for (final bad in [
+        '',
+        '  ',
+        ':3911',
+        'host:0',
+        'host:70000',
+        'host:abc',
+        '[2001:db8::10',
+        '[2001:db8::10]x',
+        'ftp://192.0.2.10/scanner',
+        'a b',
+      ]) {
+        expect(() => scannerEndpoint(bad), throwsFormatException, reason: bad);
+      }
+    });
     test('explicit URL overrides port and path', () {
       expect(
         scannerEndpoint('http://192.0.2.10:8080/wsd').toString(),

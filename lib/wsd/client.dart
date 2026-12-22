@@ -15,12 +15,71 @@ import 'mtom.dart';
 /// Receives protocol events for the debug trace.
 typedef WsdTrace = void Function(String event, [String? detail]);
 
-/// Returns the WS-Scan endpoint for a bare host or an explicit URL.
+/// Returns the WS-Scan endpoint for the user's input.
+///
+/// Accepts `host`, `host:port`, an IPv6 address (bare or in brackets, with
+/// an optional zone id such as `%en0`, and with an optional port after the
+/// brackets), or a full URL. A bare host gets port 3911 and path `/scanner`.
+/// Throws [FormatException] when the input has no usable host or port.
 Uri scannerEndpoint(String input) {
   final s = input.trim();
-  if (s.contains('://')) return Uri.parse(s);
-  final host = s.contains(':') && !s.startsWith('[') ? '[$s]' : s;
-  return Uri.parse('http://$host:3911/scanner');
+  if (s.isEmpty) throw const FormatException('The address is empty.');
+  if (s.contains('://')) return _checkedUri(_encodeZone(s));
+  String host;
+  String? port;
+  if (s.startsWith('[')) {
+    final end = s.indexOf(']');
+    if (end < 0) throw const FormatException('Missing "]" in the address.');
+    host = s.substring(1, end);
+    final rest = s.substring(end + 1);
+    if (rest.isNotEmpty) {
+      if (!rest.startsWith(':')) {
+        throw const FormatException('Unexpected text after "]".');
+      }
+      port = rest.substring(1);
+    }
+  } else if (s.indexOf(':') != s.lastIndexOf(':')) {
+    host = s; // A bare IPv6 address has several colons.
+  } else if (s.contains(':')) {
+    final i = s.indexOf(':');
+    host = s.substring(0, i);
+    port = s.substring(i + 1);
+  } else {
+    host = s;
+  }
+  if (host.isEmpty || host.contains('/') || host.contains(' ')) {
+    throw const FormatException('The host is not valid.');
+  }
+  final portNumber = port == null ? 3911 : int.tryParse(port);
+  if (portNumber == null || portNumber < 1 || portNumber > 65535) {
+    throw const FormatException('The port must be from 1 to 65535.');
+  }
+  final bracketed = host.contains(':') ? '[${_zoneEscaped(host)}]' : host;
+  return _checkedUri('http://$bracketed:$portNumber/scanner');
+}
+
+/// Escapes the `%` of an IPv6 zone id as `%25`.
+String _zoneEscaped(String host) {
+  final i = host.indexOf('%');
+  if (i < 0 || host.startsWith('25', i + 1)) return host;
+  return '${host.substring(0, i)}%25${host.substring(i + 1)}';
+}
+
+String _encodeZone(String url) {
+  final open = url.indexOf('[');
+  final close = url.indexOf(']');
+  if (open < 0 || close < open) return url;
+  return url.substring(0, open + 1) +
+      _zoneEscaped(url.substring(open + 1, close)) +
+      url.substring(close);
+}
+
+Uri _checkedUri(String text) {
+  final uri = Uri.parse(text);
+  if ((uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
+    throw const FormatException('Use an http or https address.');
+  }
+  return uri;
 }
 
 /// Timeouts of a [WsdClient].
