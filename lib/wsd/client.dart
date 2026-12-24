@@ -21,6 +21,8 @@ typedef WsdTrace = void Function(String event, [String? detail]);
 /// an optional zone id such as `%en0`, and with an optional port after the
 /// brackets), or a full URL. A bare host gets port 3911 and path `/scanner`.
 /// A zone id is escaped once: `%en0` and `%25en0` give the same host.
+/// The host is lowercase and loses one trailing dot. User information and a
+/// fragment are rejected.
 /// Throws [FormatException] when the input has no usable host or port.
 Uri scannerEndpoint(String input) {
   final s = input.trim();
@@ -100,10 +102,21 @@ Uri _checkedUri(String text) {
     if (uri.hasPort && (uri.port < 1 || uri.port > 65535)) {
       throw const FormatException('The port must be from 1 to 65535.');
     }
+    if (uri.userInfo.isNotEmpty) {
+      throw const FormatException(
+        'The address must not hold user information.',
+      );
+    }
+    if (uri.hasFragment) {
+      throw const FormatException('The address must not hold a fragment.');
+    }
+    var host = uri.host.toLowerCase();
+    if (host.endsWith('.')) host = host.substring(0, host.length - 1);
+    if (host.isEmpty) throw const FormatException('The host is not valid.');
+    return host == uri.host ? uri : uri.replace(host: host);
   } on ArgumentError {
     throw const FormatException('The address is not valid.');
   }
-  return uri;
 }
 
 /// Timeouts of a [WsdClient].

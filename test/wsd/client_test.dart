@@ -107,6 +107,30 @@ void main() {
         expect(() => scannerEndpoint(bad), throwsFormatException, reason: bad);
       }
     });
+    test('host is lowercase and loses one trailing dot', () {
+      expect(
+        scannerEndpoint('Printer.Example.Invalid.').toString(),
+        'http://printer.example.invalid:3911/scanner',
+      );
+      expect(
+        scannerEndpoint('HTTPS://Printer.Example.Invalid.:8443/x').toString(),
+        'https://printer.example.invalid:8443/x',
+      );
+      expect(
+        scannerEndpoint('printer.example.invalid..').host,
+        'printer.example.invalid.',
+      );
+    });
+    test('user information and fragments are rejected', () {
+      for (final bad in [
+        'http://user@192.0.2.10/scanner',
+        'http://user:pw@192.0.2.10/scanner',
+        'http://192.0.2.10/scanner#frag',
+        'http://./scanner',
+      ]) {
+        expect(() => scannerEndpoint(bad), throwsFormatException, reason: bad);
+      }
+    });
     test('explicit URL overrides port and path', () {
       expect(
         scannerEndpoint('http://192.0.2.10:8080/wsd').toString(),
