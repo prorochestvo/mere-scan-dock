@@ -7,3 +7,4 @@ export 'errors.dart';
 export 'model.dart';
 export 'mtom.dart';
 export 'scan_page.dart';
+export 'ws_discovery.dart';
