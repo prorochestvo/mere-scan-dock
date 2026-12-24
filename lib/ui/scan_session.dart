@@ -381,6 +381,7 @@ class ScanSession extends ChangeNotifier {
     _clearPreview();
     _closeClient();
     _caps = null;
+    _retry = null;
     _phase = SessionPhase.disconnected;
     _setStatus('Disconnected. Enter the scanner address, then connect.');
   }
