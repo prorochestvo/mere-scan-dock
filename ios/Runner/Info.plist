@@ -68,5 +68,10 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Mere Scan Dock connects to your scanner on the local network to scan documents.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_uscan._tcp</string>
+		<string>_uscans._tcp</string>
+	</array>
 </dict>
 </plist>
