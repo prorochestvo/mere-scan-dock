@@ -2,6 +2,8 @@ import Cocoa
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
+  private var bonjourChannel: BonjourChannel?
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -12,6 +14,9 @@ class MainFlutterWindow: NSWindow {
     self.center()
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    let channel = BonjourChannel()
+    channel.register(messenger: flutterViewController.engine.binaryMessenger)
+    bonjourChannel = channel
 
     super.awakeFromNib()
   }
