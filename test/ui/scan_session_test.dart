@@ -183,6 +183,23 @@ void main() {
     expect(h.session.capabilities, isNull);
   });
 
+  test('disconnect after a denied scan clears the retry', () async {
+    final failing = SessionHarness(
+      root,
+      clientFactory: (e, t) =>
+          FlakyScan(e, const SocketException('x', osError: OSError('', 65))),
+    );
+    addTearDown(failing.session.dispose);
+    await failing.session.connect(address());
+    await failing.session.scanNextPage();
+    expect(failing.session.canRetry, isTrue);
+    expect(failing.session.localNetworkDenied, isTrue);
+    failing.session.disconnect();
+    expect(failing.session.phase, SessionPhase.disconnected);
+    expect(failing.session.canRetry, isFalse);
+    expect(failing.session.localNetworkDenied, isFalse);
+  });
+
   test('a second tap during a scan starts no second job', () async {
     await connect();
     fake.stallAt = 1000;
