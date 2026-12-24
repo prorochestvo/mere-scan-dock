@@ -1,0 +1,850 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Mere Scan Dock — design sketch v2: Scanners window and scanner combo box</title>
+<style>
+  :root {
+    --bg: #ececef; --win: #ffffff; --side: #f5f5f7; --line: #d9d9de; --text: #1d1d1f;
+    --muted: #6e6e73; --accent: #0a84ff; --accent-soft: #e5f0ff; --ok: #30d158; --warn: #ff9f0a;
+    --danger: #ff453a; --radius: 10px;
+    --toolbar: #f6f6f8; --stage: #e9e9ed; --strip: #f3f3f6; --statusbar: #fafafa;
+    --control: #ffffff; --seg: #e3e3e8; --menu: rgba(246,246,248,.97); --hover: #0a84ff;
+    --ios-bg: #f2f2f7; --ios-cell: #ffffff; --ios-fill: #e5e5ea; --ios-sep: #e0e0e5; --ios-bar: rgba(255,255,255,.92);
+    --err-fill: #fff4e5; --err-line: #ffd8a8; --bad-fill: #ffeceb; --bad-line: #ffc2bd;
+    --kbd: #d1d3d9; --key: #ffffff; --shadow: rgba(0,0,0,.18);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    color: var(--text);
+  }
+  html[data-theme="dark"] {
+    --bg: #111113; --win: #1e1e1e; --side: #2c2c2e; --line: #3a3a3c; --text: #f5f5f7;
+    --muted: #98989d; --accent-soft: #10284a;
+    --toolbar: #2a2a2c; --stage: #1c1c1e; --strip: #232325; --statusbar: #242426;
+    --control: #3a3a3c; --seg: #2c2c2e; --menu: rgba(44,44,46,.97);
+    --ios-bg: #000000; --ios-cell: #1c1c1e; --ios-fill: #2c2c2e; --ios-sep: #38383a; --ios-bar: rgba(28,28,30,.92);
+    --err-fill: #3a2a12; --err-line: #6b4a12; --bad-fill: #3a1614; --bad-line: #6b2420;
+    --kbd: #2b2b2d; --key: #4a4a4c; --shadow: rgba(0,0,0,.55);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); padding: 28px 32px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 40px 0 14px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  p.lead { margin: 0 0 8px; color: var(--muted); max-width: 980px; font-size: 14px; line-height: 1.45; }
+  .notes { font-size: 13px; color: var(--muted); line-height: 1.5; max-width: 980px; }
+  .notes b { color: var(--text); }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+  .theme-toggle { position: fixed; top: 16px; right: 20px; z-index: 50; display: flex; background: var(--seg); border-radius: 8px; padding: 2px; font-size: 12.5px; box-shadow: 0 2px 8px var(--shadow); }
+  .theme-toggle button { font: inherit; border: 0; background: transparent; color: var(--text); padding: 5px 14px; border-radius: 6px; cursor: pointer; }
+  .theme-toggle button.on { background: var(--control); box-shadow: 0 1px 2px rgba(0,0,0,.2); font-weight: 600; }
+
+  /* ---------- frames ---------- */
+  .frames { display: flex; gap: 36px; flex-wrap: wrap; align-items: flex-start; }
+  .frame { display: flex; flex-direction: column; gap: 10px; }
+  .frame .cap { font-size: 13px; font-weight: 600; color: var(--text); }
+  .frame .cap .id { color: var(--muted); font-weight: 500; margin-right: 6px; }
+  .frame .fnote { font-size: 12.5px; color: var(--muted); line-height: 1.45; width: 0; min-width: 100%; }
+  .frame .fnote b { color: var(--text); }
+
+  /* ---------- macOS window ---------- */
+  .mac { width: 1000px; height: 440px; background: var(--win); border-radius: 12px; overflow: hidden; position: relative;
+         box-shadow: 0 20px 60px var(--shadow), 0 0 0 1px rgba(0,0,0,.08); display: flex; flex-direction: column; }
+  .toolbar { height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 14px 0 16px; flex: none;
+             background: var(--toolbar); border-bottom: 1px solid var(--line); }
+  .lights { display: flex; gap: 8px; margin-right: 10px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .lights i:nth-child(1) { background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+  .lights.off i { background: var(--line); }
+  .title { font-weight: 600; font-size: 14px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(48,209,88,.18); flex: none; display: inline-block; }
+  .dot.warn { background: var(--warn); box-shadow: 0 0 0 3px rgba(255,159,10,.2); }
+  .dot.bad { background: var(--danger); box-shadow: 0 0 0 3px rgba(255,69,58,.2); }
+  .dot.idle { background: var(--muted); box-shadow: 0 0 0 3px rgba(142,142,147,.2); }
+  .spacer { flex: 1; }
+  .btn { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 7px; border: 1px solid var(--line); background: var(--control); color: var(--text); white-space: nowrap; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn.ghost { border-color: transparent; background: transparent; color: var(--accent); }
+  .btn.small { font-size: 12px; padding: 3px 10px; border-radius: 6px; }
+  .btn.dangerous { color: var(--danger); }
+  .btn.off { opacity: .4; }
+  .btn .k { color: var(--muted); font-size: 11px; margin-left: 6px; }
+  .btn.primary .k { color: rgba(255,255,255,.75); }
+
+  /* scanner combo box */
+  .combo { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; padding: 5px 9px 5px 11px; min-width: 190px;
+           border-radius: 7px; background: var(--control); border: 1px solid var(--line); position: relative; }
+  .combo .nm { flex: 1; }
+  .combo .ch { color: var(--muted); font-size: 11px; margin-left: 6px; }
+  .combo.open { box-shadow: 0 0 0 3px rgba(10,132,255,.35); border-color: var(--accent); }
+  .menu { position: absolute; z-index: 6; background: var(--menu); border: 1px solid var(--line); border-radius: 9px; padding: 5px;
+          box-shadow: 0 12px 34px var(--shadow); font-size: 13px; min-width: 270px; }
+  .menu .it { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 5px; white-space: nowrap; }
+  .menu .it .ck { width: 12px; color: var(--text); font-size: 12px; }
+  .menu .it .st { margin-left: auto; color: var(--muted); font-size: 12px; padding-left: 18px; }
+  .menu .it .k { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .menu .it.hi { background: var(--hover); color: #fff; } .menu .it.hi .st, .menu .it.hi .k, .menu .it.hi .ck { color: rgba(255,255,255,.85); }
+  .menu .sep { height: 1px; background: var(--line); margin: 5px 6px; }
+  .menu .hd { font-size: 11px; color: var(--muted); padding: 3px 8px 2px; font-weight: 600; }
+
+  .body { flex: 1; display: flex; min-height: 0; position: relative; }
+  .stage { flex: 1; display: flex; flex-direction: column; background: var(--stage); min-width: 0; }
+  .viewer { flex: 1; display: flex; align-items: center; justify-content: center; position: relative; padding: 22px; }
+  .page { background: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.16); position: relative; overflow: hidden; }
+  .page.big { height: 100%; aspect-ratio: 8.5 / 11; max-height: 300px; padding: 24px 22px; }
+  .page .hd { height: 10px; width: 55%; background: #2c2c2e; border-radius: 2px; margin-bottom: 12px; }
+  .page .ln { height: 5px; background: #c7c7cc; border-radius: 2px; margin: 6px 0; }
+  .page .grad { height: 50px; margin: 14px 0; border: 2px solid #1d1d1f; background: linear-gradient(90deg, #000, #fff); }
+  .statusbar { height: 34px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 12px; padding: 0 16px; font-size: 12px; color: var(--muted); background: var(--statusbar); flex: none; }
+
+  .inspector { width: 270px; border-left: 1px solid var(--line); background: var(--side); padding: 16px; overflow: hidden; font-size: 13px; }
+  .sec { margin-bottom: 18px; }
+  .sec h3 { margin: 0 0 9px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 9px 0; }
+  .field { background: var(--control); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-size: 13px; min-width: 0; color: var(--text); }
+  .field.focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(10,132,255,.3); }
+  .field.bad { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(255,69,58,.22); }
+  .field .ph { color: var(--muted); }
+  .field .caret { display: inline-block; width: 1px; height: 14px; background: var(--accent); vertical-align: -2px; margin-left: 1px; }
+  .select { background: var(--control); border: 1px solid var(--line); border-radius: 6px; padding: 4px 24px 4px 9px; position: relative; font-size: 13px; }
+  .select::after { content: "⌄"; position: absolute; right: 8px; top: 1px; color: var(--muted); }
+  .seg { display: flex; background: var(--seg); border-radius: 7px; padding: 2px; }
+  .seg span { flex: 1; text-align: center; padding: 4px 0; font-size: 12.5px; border-radius: 5px; color: var(--text); }
+  .seg span.on { background: var(--control); box-shadow: 0 1px 2px rgba(0,0,0,.15); font-weight: 600; }
+  .hint { font-size: 11.5px; color: var(--muted); margin-top: 5px; line-height: 1.35; }
+  .hint.err { color: var(--danger); }
+  .divider { height: 1px; background: var(--line); margin: 14px -16px; }
+
+  .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; font-size: 13px; color: var(--muted); max-width: 340px; line-height: 1.45; }
+  .empty .glyph { width: 64px; height: 64px; border-radius: 16px; background: var(--control); border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; font-size: 28px; color: var(--accent); }
+  .empty b { color: var(--text); font-size: 15px; }
+
+  .errbox { background: var(--err-fill); border: 1px solid var(--err-line); border-radius: 12px; padding: 10px 12px; font-size: 12.5px; line-height: 1.4; color: var(--text); }
+  .errbox.bad { background: var(--bad-fill); border-color: var(--bad-line); }
+  .errbox b { display: block; margin-bottom: 3px; }
+  .errbox .acts { margin-top: 8px; display: flex; gap: 14px; color: var(--accent); font-weight: 600; }
+
+  /* ---------- Scanners window (macOS Settings) ---------- */
+  .swin { width: 640px; background: var(--win); border-radius: 12px; overflow: hidden; position: relative;
+          box-shadow: 0 20px 60px var(--shadow), 0 0 0 1px rgba(0,0,0,.08); font-size: 13px; }
+  .swin .tbar { height: 40px; display: flex; align-items: center; padding: 0 14px; background: var(--toolbar); border-bottom: 1px solid var(--line); position: relative; }
+  .swin .tbar .title { position: absolute; left: 0; right: 0; text-align: center; pointer-events: none; font-size: 13px; }
+  .swin .content { padding: 16px 20px 20px; }
+  .swin h3 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  .swin h3 .r { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 12px; display: flex; align-items: center; gap: 8px; }
+  .swin .blk { margin-bottom: 18px; }
+  .table { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--control); }
+  .trow { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid var(--line); min-height: 44px; }
+  .trow:last-child { border-bottom: 0; }
+  .trow:nth-child(even) { background: color-mix(in srgb, var(--side) 60%, var(--control)); }
+  .trow.sel { background: var(--accent-soft); }
+  .trow .main { flex: 1; min-width: 0; }
+  .trow .nm { font-weight: 500; }
+  .trow .ad { font-size: 11.5px; color: var(--muted); }
+  .trow .st { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .trow .via { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; white-space: nowrap; }
+  .trow .lock { font-size: 11px; color: var(--muted); }
+  .trow .use { font-size: 11px; color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .trow.blank { justify-content: center; color: var(--muted); font-size: 12.5px; min-height: 64px; text-align: center; }
+  .trow .field { font-weight: 500; padding: 2px 6px; }
+  .tfoot { display: flex; align-items: center; gap: 0; margin-top: 6px; }
+  .tfoot .pm { width: 26px; height: 22px; border: 1px solid var(--line); background: var(--control); display: flex; align-items: center; justify-content: center; font-size: 14px; color: var(--text); }
+  .tfoot .pm:first-child { border-radius: 5px 0 0 5px; } .tfoot .pm:nth-child(2) { border-radius: 0 5px 5px 0; border-left: 0; }
+  .tfoot .pm.off { color: var(--line); }
+  .tfoot .hint { margin: 0 0 0 12px; }
+  .spin { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); display: inline-block; animation: sp 1s linear infinite; flex: none; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  .pbar { width: 120px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .pbar i { display: block; height: 100%; width: 40%; background: var(--accent); }
+  .addrow { display: flex; gap: 8px; align-items: flex-start; }
+  .addrow .field { flex: 1; }
+
+  /* sheet attached to a macOS window */
+  .msheet { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); width: 460px; background: var(--toolbar); border-radius: 0 0 12px 12px;
+            box-shadow: 0 14px 40px var(--shadow); padding: 18px 20px 16px; font-size: 13px; z-index: 4; border: 1px solid var(--line); border-top: 0; }
+  .msheet .hd { display: flex; gap: 14px; align-items: flex-start; }
+  .msheet .ic { width: 44px; height: 44px; border-radius: 10px; flex: none; display: flex; align-items: center; justify-content: center; font-size: 24px; background: var(--accent-soft); color: var(--accent); }
+  .msheet .ic.warn { background: var(--err-fill); color: var(--warn); }
+  .msheet b.t { display: block; font-size: 14px; margin-bottom: 4px; }
+  .msheet p { margin: 0 0 8px; color: var(--muted); line-height: 1.45; font-size: 12.5px; }
+  .fp { background: var(--control); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; margin: 8px 0 0; }
+  .fp .lb { font-size: 11px; color: var(--muted); margin-bottom: 3px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .fp .v { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; line-height: 1.5; word-break: break-all; }
+  .fp.new { border-color: var(--warn); }
+  .msheet .acts { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+  .shade { position: absolute; inset: 0; background: rgba(0,0,0,.08); z-index: 3; }
+
+  .desk { position: relative; width: 1180px; height: 560px; border-radius: 14px; background: linear-gradient(135deg, #8aa6c8, #b9a7c9); overflow: hidden; }
+  html[data-theme="dark"] .desk { background: linear-gradient(135deg, #1f2a3a, #2e2438); }
+  .desk .mac { position: absolute; left: 24px; top: 24px; width: 900px; height: 470px; }
+  .desk .swin { position: absolute; right: 24px; top: 90px; width: 560px; }
+
+  /* ---------- iPhone ---------- */
+  .phone { width: 300px; height: 650px; border-radius: 44px; background: var(--ios-bg); position: relative; overflow: hidden; color: var(--text);
+           box-shadow: 0 0 0 10px #1c1c1e, 0 22px 50px rgba(0,0,0,.25); display: flex; flex-direction: column; font-size: 13px; margin: 10px; }
+  .island { position: absolute; top: 9px; left: 50%; transform: translateX(-50%); width: 92px; height: 26px; border-radius: 14px; background: #000; z-index: 9; }
+  .sbar { height: 44px; flex: none; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 26px 4px; font-size: 13px; font-weight: 600; }
+  .nav { padding: 6px 16px 10px; display: flex; align-items: center; justify-content: space-between; }
+  .nav .t { font-size: 26px; font-weight: 700; }
+  .nav .gear { width: 32px; height: 32px; border-radius: 50%; background: var(--ios-fill); display: flex; align-items: center; justify-content: center; color: var(--accent); font-size: 16px; }
+  .scanner-pill { margin: 0 16px 10px; background: var(--ios-cell); border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; font-size: 13px; position: relative; }
+  .scanner-pill .sub { color: var(--muted); font-size: 11.5px; }
+  .scanner-pill .chev { margin-left: auto; color: var(--muted); font-size: 11px; }
+  .scanner-pill.open { box-shadow: 0 0 0 2px var(--accent); }
+  .pview { flex: 1; display: flex; align-items: center; justify-content: center; padding: 6px 30px; min-height: 0; }
+  .pview .page { height: 100%; max-height: 300px; aspect-ratio: 8.5/11; padding: 20px 17px; }
+  .pview .page .hd { height: 8px; margin-bottom: 9px; } .pview .page .ln { height: 4px; margin: 5px 0; }
+  .pview .page .grad { height: 40px; margin: 10px 0; }
+  .bottom { height: 120px; flex: none; background: var(--ios-bar); border-top: 1px solid var(--ios-sep); display: flex; align-items: center; justify-content: space-around; padding-bottom: 20px; }
+  .side-act { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; color: var(--accent); width: 70px; }
+  .side-act .ic { font-size: 20px; }
+  .side-act.off { color: var(--muted); opacity: .6; }
+  .shutter { width: 70px; height: 70px; border-radius: 50%; border: 4px solid var(--accent); display: flex; align-items: center; justify-content: center; }
+  .shutter i { width: 54px; height: 54px; border-radius: 50%; background: var(--accent); display: block; }
+  .shutter.off { border-color: var(--ios-fill); } .shutter.off i { background: var(--ios-fill); }
+  .phone .errbox { margin: 0 16px 10px; }
+  .ipill-btn { display: inline-block; padding: 9px 22px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; font-size: 14px; }
+  .dim { position: absolute; inset: 0; background: rgba(0,0,0,.3); z-index: 5; }
+
+  /* iOS pull-down menu */
+  .imenu { position: absolute; z-index: 6; left: 16px; top: 156px; width: 240px; background: var(--menu); border-radius: 13px; overflow: hidden; box-shadow: 0 14px 40px var(--shadow); font-size: 14px; }
+  .imenu .it { display: flex; align-items: center; gap: 9px; padding: 10px 14px; border-bottom: 1px solid var(--ios-sep); }
+  .imenu .it:last-child { border-bottom: 0; }
+  .imenu .it .ck { width: 14px; font-size: 13px; }
+  .imenu .it .sub { font-size: 11.5px; color: var(--muted); }
+  .imenu .it .r { margin-left: auto; color: var(--muted); }
+  .imenu .gap { height: 7px; background: var(--ios-fill); }
+
+  /* iOS full-screen sheet */
+  .fsheet { position: absolute; inset: 0; background: var(--ios-bg); display: flex; flex-direction: column; z-index: 4; }
+  .fbar { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px 8px; font-size: 15px; }
+  .fbar .t { font-weight: 600; }
+  .fbar .a { color: var(--accent); min-width: 44px; } .fbar .a.r { text-align: right; font-weight: 600; }
+  .fscroll { flex: 1; overflow: hidden; padding: 0 16px; }
+  .ghd { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .02em; margin: 14px 4px 6px; display: flex; align-items: center; gap: 7px; }
+  .ghd .r { margin-left: auto; text-transform: none; color: var(--accent); font-size: 12.5px; }
+  .ghd .spin { width: 11px; height: 11px; }
+  .gft { font-size: 11.5px; color: var(--muted); margin: 6px 4px 0; line-height: 1.4; }
+  .gft.err { color: var(--danger); }
+  .igroup { background: var(--ios-cell); border-radius: 11px; overflow: hidden; }
+  .icell { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--ios-sep); min-height: 46px; position: relative; background: var(--ios-cell); }
+  .icell:last-child { border-bottom: 0; }
+  .icell .main { flex: 1; min-width: 0; }
+  .icell .sub { font-size: 11.5px; color: var(--muted); }
+  .icell .ck { color: var(--accent); font-weight: 700; }
+  .icell .add { color: var(--accent); font-weight: 600; font-size: 13px; padding: 3px 11px; background: var(--accent-soft); border-radius: 999px; }
+  .icell .muted { color: var(--muted); font-size: 12px; }
+  .icell.blank { justify-content: center; color: var(--muted); font-size: 12.5px; text-align: center; line-height: 1.4; padding: 12px; }
+  .icell .ifield { flex: 1; border: 0; background: var(--ios-fill); border-radius: 8px; padding: 7px 9px; font-size: 13px; }
+  .icell .ifield.bad { box-shadow: 0 0 0 1.5px var(--danger); }
+  .swipe { display: flex; overflow: hidden; border-bottom: 1px solid var(--ios-sep); }
+  .swipe .icell { flex: 1; min-width: 0; border-bottom: 0; white-space: nowrap; overflow: hidden; }
+  .swipe .acts { display: flex; flex: none; }
+  .swipe .acts span { width: 66px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 12.5px; font-weight: 600; }
+  .swipe .acts .ren { background: #8e8e93; } .swipe .acts .del { background: var(--danger); }
+  .kbd { height: 200px; flex: none; background: var(--kbd); padding: 8px 4px; display: flex; flex-direction: column; gap: 9px; }
+  .kbd .kr { display: flex; gap: 5px; justify-content: center; }
+  .kbd .kr i { width: 24px; height: 36px; background: var(--key); border-radius: 5px; box-shadow: 0 1px 0 rgba(0,0,0,.3); display: block; }
+  .kbd .kr i.w { width: 150px; } .kbd .kr i.m { width: 50px; }
+
+  /* iOS alert */
+  .ialert { position: absolute; z-index: 7; left: 50%; top: 50%; transform: translate(-50%,-50%); width: 260px; background: var(--menu); border-radius: 14px; overflow: hidden; text-align: center; box-shadow: 0 14px 40px var(--shadow); }
+  .ialert .bd { padding: 16px 14px 12px; }
+  .ialert b { display: block; font-size: 15px; margin-bottom: 6px; }
+  .ialert p { margin: 0 0 6px; font-size: 12px; line-height: 1.4; }
+  .ialert .fp { text-align: left; margin-top: 8px; }
+  .ialert .fp .v { font-size: 10.5px; }
+  .ialert .bt { border-top: 1px solid var(--ios-sep); padding: 11px; color: var(--accent); font-size: 15px; }
+  .ialert .bt.b { font-weight: 600; } .ialert .bt.d { color: var(--danger); }
+</style>
+</head>
+<body>
+
+<div class="theme-toggle" role="group" aria-label="Appearance">
+  <button type="button" data-set="light" class="on">Light</button>
+  <button type="button" data-set="dark">Dark</button>
+</div>
+
+<h1>Mere Scan Dock — design sketch v2: Scanners window and scanner combo box</h1>
+<p class="lead">Static sketch for Task 1 of plan 261224.0003. It keeps the visual language of v1 (approved).
+Scanner selection moves out of the main window: the Scanners window (macOS Settings, ⌘,) and a full-screen Scanners sheet (iPhone)
+find, add, rename and remove scanners. The main window keeps only a scanner combo box. Names and addresses are invented;
+addresses are documentation ranges (192.0.2.x, 2001:db8::). Use the toggle at the top right for the dark appearance.</p>
+
+<!-- =================================================================== -->
+<h2>macOS — first launch</h2>
+<div class="frames">
+  <div class="frame">
+    <span class="cap"><span class="id">M1</span>First launch: no saved scanner, the Scanners window opens by itself</span>
+    <div class="desk">
+      <div class="mac">
+        <div class="toolbar">
+          <div class="lights off"><i></i><i></i><i></i></div>
+          <span class="title">Mere Scan Dock</span>
+          <span class="combo" style="min-width:170px;opacity:.6"><span class="dot idle"></span><span class="nm">No Scanner</span><span class="ch">⌄</span></span>
+          <div class="spacer"></div>
+          <button class="btn off">Preview<span class="k">⌘P</span></button>
+          <button class="btn primary off">Scan Page<span class="k">⌘↩</span></button>
+          <button class="btn off">Save As…<span class="k">⌘S</span></button>
+        </div>
+        <div class="body">
+          <div class="stage">
+            <div class="viewer">
+              <div class="empty">
+                <div class="glyph">⌁</div>
+                <b>No scanner yet</b>
+                <span>Add a scanner in the Scanners window. The app searches the network for you, or you enter the address.</span>
+                <button class="btn">Open Scanners…<span class="k">⌘,</span></button>
+              </div>
+            </div>
+          </div>
+          <div class="inspector" style="opacity:.5">
+            <div class="sec"><h3>Scan</h3>
+              <div class="seg"><span>Color</span><span class="on">Gray</span><span>B&amp;W</span></div>
+              <div class="row" style="margin-top:12px"><span>Resolution</span><span class="select">300 dpi</span></div>
+            </div>
+            <div class="hint">Scan settings become available when a scanner is connected.</div>
+          </div>
+        </div>
+      </div>
+      <div class="swin">
+        <div class="tbar"><div class="lights"><i></i><i></i><i></i></div><span class="title">Scanners</span></div>
+        <div class="content">
+          <div class="blk">
+            <h3>Saved Scanners</h3>
+            <div class="table"><div class="trow blank">No saved scanners. Add one from the network or by its address.</div></div>
+          </div>
+          <div class="blk">
+            <h3>On This Network <span class="r"><span class="spin"></span>Searching… <div class="pbar"><i></i></div></span></h3>
+            <div class="table">
+              <div class="trow"><span class="main"><div class="nm">Office MFP</div><div class="ad mono">192.0.2.10</div></span><span class="via">Bonjour</span><button class="btn small">Add</button></div>
+            </div>
+          </div>
+          <div class="blk" style="margin-bottom:0">
+            <h3>Add by Address</h3>
+            <div class="addrow"><span class="field"><span class="ph">IP address, host, host:port or URL</span></span><button class="btn off">Add</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="fnote"><b>Behaviour.</b> On launch with no saved scanner the Scanners window opens in front and the search starts at once.
+      The main window waits: scan actions are off, the combo box says "No Scanner", the empty state points to the Scanners window.
+      The first scanner the owner adds becomes the selected scanner, and the main window connects to it.</div>
+  </div>
+</div>
+
+<!-- =================================================================== -->
+<h2>macOS — Scanners window (Settings, ⌘,)</h2>
+<div class="frames">
+
+  <div class="frame">
+    <span class="cap"><span class="id">M2</span>Saved scanners, search in progress, found scanners with Add</span>
+    <div class="swin">
+      <div class="tbar"><div class="lights"><i></i><i></i><i></i></div><span class="title">Scanners</span></div>
+      <div class="content">
+        <div class="blk">
+          <h3>Saved Scanners</h3>
+          <div class="table">
+            <div class="trow sel"><span class="dot"></span><span class="main"><div class="nm">Office MFP</div><div class="ad mono">192.0.2.10</div></span><span class="use">In use</span><span class="st">Ready</span></div>
+            <div class="trow"><span class="dot bad"></span><span class="main"><div class="nm">Studio Scanner <span class="lock">🔒</span></div><div class="ad mono">https://192.0.2.20:8443/wsd</div></span><span class="st">Not reachable</span></div>
+            <div class="trow"><span class="dot idle"></span><span class="main"><div class="nm">Archive Room</div><div class="ad mono">[2001:db8::40]:5357</div></span><span class="st">Checking…</span></div>
+          </div>
+          <div class="tfoot"><span class="pm">+</span><span class="pm">−</span><span class="hint">Double-click a name to rename it. Click a scanner to use it.</span></div>
+        </div>
+        <div class="blk">
+          <h3>On This Network <span class="r"><span class="spin"></span>Searching… <div class="pbar"><i></i></div></span></h3>
+          <div class="table">
+            <div class="trow"><span class="main"><div class="nm">Office MFP</div><div class="ad mono">192.0.2.10</div></span><span class="via">Bonjour</span><span class="st">Saved</span></div>
+            <div class="trow"><span class="main"><div class="nm">Front Desk Copier</div><div class="ad mono">192.0.2.31</div></span><span class="via">WS-Discovery</span><button class="btn small">Add</button></div>
+          </div>
+        </div>
+        <div class="blk" style="margin-bottom:0">
+          <h3>Add by Address</h3>
+          <div class="addrow"><span class="field"><span class="ph">IP address, host, host:port or URL</span></span><button class="btn off">Add</button></div>
+          <div class="hint">Examples: 192.0.2.10 · scanner.local · 192.0.2.10:8018 · https://192.0.2.20:8443/wsd · [2001:db8::40]</div>
+        </div>
+      </div>
+    </div>
+    <div class="fnote"><b>State dot.</b> Green Ready, orange Connecting, red Not reachable, grey Checking or not checked.
+      The window checks each saved scanner when it opens. <b>Search</b> runs for about 10 s when the window opens and on "Search Again";
+      macOS uses Bonjour and WS-Discovery, the badge tells which one found the scanner. A found scanner that is already saved shows "Saved" in place of Add.
+      <b>Remove:</b> select a row, press "−" or Delete. <b>🔒</b> marks an HTTPS scanner with a trusted certificate.</div>
+  </div>
+
+  <div class="frame">
+    <span class="cap"><span class="id">M3</span>Inline rename, then add by address with a validation error</span>
+    <div class="swin">
+      <div class="tbar"><div class="lights"><i></i><i></i><i></i></div><span class="title">Scanners</span></div>
+      <div class="content">
+        <div class="blk">
+          <h3>Saved Scanners</h3>
+          <div class="table">
+            <div class="trow"><span class="dot"></span><span class="main"><div class="nm">Office MFP</div><div class="ad mono">192.0.2.10</div></span><span class="use">In use</span><span class="st">Ready</span></div>
+            <div class="trow sel"><span class="dot bad"></span><span class="main"><span class="field focus" style="display:inline-block;width:220px">Studio Scanner 2nd floor<span class="caret"></span></span><div class="ad mono">https://192.0.2.20:8443/wsd</div></span><span class="st">Not reachable</span></div>
+            <div class="trow"><span class="dot idle"></span><span class="main"><div class="nm">Archive Room</div><div class="ad mono">[2001:db8::40]:5357</div></span><span class="st">Not checked</span></div>
+          </div>
+          <div class="tfoot"><span class="pm">+</span><span class="pm">−</span><span class="hint">Return saves the name. Esc cancels. An empty name returns the found name.</span></div>
+        </div>
+        <div class="blk">
+          <h3>On This Network <span class="r"><button class="btn small">Search Again</button></span></h3>
+          <div class="table">
+            <div class="trow"><span class="main"><div class="nm">Office MFP</div><div class="ad mono">192.0.2.10</div></span><span class="via">Bonjour</span><span class="st">Saved</span></div>
+            <div class="trow"><span class="main"><div class="nm">Front Desk Copier</div><div class="ad mono">192.0.2.31</div></span><span class="via">WS-Discovery</span><span class="st">Saved</span></div>
+          </div>
+        </div>
+        <div class="blk" style="margin-bottom:0">
+          <h3>Add by Address</h3>
+          <div class="addrow"><span class="field bad mono">192.0.2.50:70000<span class="caret"></span></span><button class="btn off">Add</button></div>
+          <div class="hint err">The port must be from 1 to 65535.</div>
+        </div>
+      </div>
+    </div>
+    <div class="fnote"><b>Rename:</b> double-click the name, or select the row and press Return; the name becomes a text field in the row.
+      The name is local to the app; the scanner is not changed. <b>Add by Address</b> accepts an IPv4 address, a host name, host:port,
+      an http or https URL with a path, and IPv6 in brackets. The error text comes from the current address parser and shows while the owner types.
+      Add stays off while the text is not valid. After Add, the app connects once to read the scanner name; a scanner that does not answer
+      is still saved, as "Not reachable", with the address as its name.</div>
+  </div>
+
+  <div class="frame">
+    <span class="cap"><span class="id">M4</span>Nothing found</span>
+    <div class="swin">
+      <div class="tbar"><div class="lights"><i></i><i></i><i></i></div><span class="title">Scanners</span></div>
+      <div class="content">
+        <div class="blk">
+          <h3>Saved Scanners</h3>
+          <div class="table"><div class="trow blank">No saved scanners. Add one from the network or by its address.</div></div>
+        </div>
+        <div class="blk">
+          <h3>On This Network <span class="r"><button class="btn small">Search Again</button></span></h3>
+          <div class="table"><div class="trow blank"><span><b style="color:var(--text)">No scanners found.</b><br>Some scanners do not announce themselves on the network. Check that the scanner is on, then add it by its address below.</span></div></div>
+        </div>
+        <div class="blk" style="margin-bottom:0">
+          <h3>Add by Address</h3>
+          <div class="addrow"><span class="field focus mono">2001:db8::40<span class="caret"></span></span><button class="btn primary">Add</button></div>
+          <div class="hint">IPv6 without brackets is accepted when it has no port.</div>
+        </div>
+      </div>
+    </div>
+    <div class="fnote">After an empty search the address field gets the focus, because the manual address is an equal path (plan risk: the scanner may not announce WS-Scan over Bonjour).</div>
+  </div>
+
+  <div class="frame">
+    <span class="cap"><span class="id">M5</span>Local network access denied</span>
+    <div class="swin">
+      <div class="tbar"><div class="lights"><i></i><i></i><i></i></div><span class="title">Scanners</span></div>
+      <div class="content">
+        <div class="blk">
+          <h3>Saved Scanners</h3>
+          <div class="table">
+            <div class="trow sel"><span class="dot bad"></span><span class="main"><div class="nm">Office MFP</div><div class="ad mono">192.0.2.10</div></span><span class="use">In use</span><span class="st">Not reachable</span></div>
+          </div>
+        </div>
+        <div class="blk">
+          <h3>On This Network</h3>
+          <div class="errbox"><b>Local network access is off</b>Mere Scan Dock cannot search or reach scanners. Turn it on in System Settings › Privacy &amp; Security › Local Network, then search again.
+            <div class="acts"><span>Open System Settings</span><span>Search Again</span></div></div>
+        </div>
+        <div class="blk" style="margin-bottom:0">
+          <h3>Add by Address</h3>
+          <div class="addrow"><span class="field"><span class="ph">IP address, host, host:port or URL</span></span><button class="btn off">Add</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="fnote">The same card replaces the found list on iPhone (I6). When access returns, the card goes away on the next search.</div>
+  </div>
+</div>
+
+<!-- =================================================================== -->
+<h2>macOS — main window with the scanner combo box</h2>
+<div class="frames">
+  <div class="frame">
+    <span class="cap"><span class="id">M6</span>Toolbar combo box, menu open</span>
+    <div class="mac">
+      <div class="toolbar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <span class="title">Mere Scan Dock</span>
+        <span class="combo open"><span class="dot"></span><span class="nm">Office MFP</span><span class="ch">⌄</span>
+          <div class="menu" style="left:-1px;top:34px">
+            <div class="it"><span class="ck">✓</span><span class="dot"></span>Office MFP<span class="st">Ready</span></div>
+            <div class="it hi"><span class="ck"></span><span class="dot bad"></span>Studio Scanner<span class="st">Not reachable</span></div>
+            <div class="it"><span class="ck"></span><span class="dot idle"></span>Archive Room<span class="st">Not checked</span></div>
+            <div class="it"><span class="ck"></span><span class="dot idle"></span>Front Desk Copier<span class="st">Not checked</span></div>
+            <div class="sep"></div>
+            <div class="it"><span class="ck"></span>Manage Scanners…<span class="k">⌘,</span></div>
+          </div>
+        </span>
+        <div class="spacer"></div>
+        <button class="btn">Preview<span class="k">⌘P</span></button>
+        <button class="btn primary">Scan Page<span class="k">⌘↩</span></button>
+        <button class="btn">Save As…<span class="k">⌘S</span></button>
+      </div>
+      <div class="body">
+        <div class="stage">
+          <div class="viewer"><div class="empty"><span>No pages yet. Place a sheet on the glass, then press Scan Page.</span></div></div>
+          <div class="statusbar"><span>Office MFP · Ready</span><div class="spacer"></div><span class="mono">192.0.2.10</span></div>
+        </div>
+        <div class="inspector">
+          <div class="sec"><h3>Scan</h3>
+            <div class="seg"><span>Color</span><span class="on">Gray</span><span>B&amp;W</span></div>
+            <div class="row" style="margin-top:12px"><span>Resolution</span><span class="select">300 dpi</span></div>
+            <div class="row"><span>Area</span><span class="select">Letter (8.5 × 11 in)</span></div>
+          </div>
+          <div class="divider"></div>
+          <div class="sec"><h3>▾ Adjustments</h3><div class="hint">Unchanged from v1.</div></div>
+          <div class="divider"></div>
+          <div class="sec"><h3>Document</h3><div class="row"><span>Pages</span><span>0</span></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="fnote"><b>Combo box:</b> state dot and name of the selected scanner; the state text is in the menu, the tooltip and the status bar.
+      Choosing a scanner disconnects the current one and connects to the chosen one. The last item, "Manage Scanners…", opens the Scanners window (same as ⌘, and the app menu Settings…).
+      The inspector loses its Scanner section (address field, Connect, Disconnect, Recent); it starts with Scan.
+      While the document has pages, the other scanners in the menu are off and the menu shows "Start a new document to change the scanner." (the current lock rule).</div>
+  </div>
+
+  <div class="frame">
+    <span class="cap"><span class="id">M7</span>Scanner not reachable</span>
+    <div class="mac" style="height:380px">
+      <div class="toolbar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <span class="title">Mere Scan Dock</span>
+        <span class="combo"><span class="dot bad"></span><span class="nm">Studio Scanner</span><span class="ch">⌄</span></span>
+        <div class="spacer"></div>
+        <button class="btn off">Preview<span class="k">⌘P</span></button>
+        <button class="btn primary off">Scan Page<span class="k">⌘↩</span></button>
+        <button class="btn off">Save As…<span class="k">⌘S</span></button>
+      </div>
+      <div class="body">
+        <div class="stage">
+          <div class="viewer">
+            <div class="errbox bad" style="max-width:440px"><b>Cannot reach the scanner</b>"Studio Scanner" at https://192.0.2.20:8443/wsd does not answer. Check that it is on and on the same network.
+              <div class="acts"><span>Retry</span><span>Choose Another Scanner</span><span>Manage Scanners…</span></div></div>
+          </div>
+          <div class="statusbar"><span>Studio Scanner · Not reachable</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="fnote">"Choose Another Scanner" opens the combo box menu. A scanner that comes back is not picked up by itself; the owner presses Retry (current behaviour).</div>
+  </div>
+</div>
+
+<!-- =================================================================== -->
+<h2>macOS — HTTPS with a self-signed certificate</h2>
+<div class="frames">
+  <div class="frame">
+    <span class="cap"><span class="id">M8</span>Trust prompt on the first connection</span>
+    <div class="mac" style="width:680px;height:420px">
+      <div class="toolbar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <span class="title">Mere Scan Dock</span>
+        <span class="combo" style="min-width:160px"><span class="dot warn"></span><span class="nm">Studio Scanner</span><span class="ch">⌄</span></span>
+      </div>
+      <div class="body" style="background:var(--stage)">
+        <div class="msheet" style="top:0">
+          <div class="hd"><div class="ic">🔒</div><div>
+            <b class="t">Trust the certificate of "Studio Scanner"?</b>
+            <p>The scanner at <span class="mono">https://192.0.2.20:8443/wsd</span> uses a self-signed certificate. Compare this fingerprint with the one on the scanner's web page or report.</p>
+          </div></div>
+          <div class="fp"><div class="lb">SHA-256 fingerprint</div><div class="v">4F:2A:9C:E1:07:B3:5D:88:61:0F:C4:A2:3E:97:D0:1B:<br>7C:55:E8:02:AF:39:16:C7:B4:6E:D3:28:90:5A:F1:0C</div></div>
+          <p style="margin-top:10px">The app remembers this certificate for this scanner and warns you if it changes.</p>
+          <div class="acts"><button class="btn">Cancel</button><button class="btn primary">Trust and Connect</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="fnote">The sheet attaches to the window that started the connection: the main window (combo box) or the Scanners window (Add). Cancel leaves the scanner saved and "Not reachable"; no certificate is stored.</div>
+  </div>
+
+  <div class="frame">
+    <span class="cap"><span class="id">M9</span>Changed certificate warning</span>
+    <div class="mac" style="width:680px;height:420px">
+      <div class="toolbar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <span class="title">Mere Scan Dock</span>
+        <span class="combo" style="min-width:160px"><span class="dot bad"></span><span class="nm">Studio Scanner</span><span class="ch">⌄</span></span>
+      </div>
+      <div class="body" style="background:var(--stage)">
+        <div class="msheet" style="top:0">
+          <div class="hd"><div class="ic warn">⚠︎</div><div>
+            <b class="t">The certificate of "Studio Scanner" changed</b>
+            <p>The app did not connect. A firmware update or a reset can change the certificate. Another device at this address can too.</p>
+          </div></div>
+          <div class="fp"><div class="lb">Trusted (SHA-256)</div><div class="v">4F:2A:9C:E1:07:B3:5D:88:61:0F:C4:A2:3E:97:D0:1B:<br>7C:55:E8:02:AF:39:16:C7:B4:6E:D3:28:90:5A:F1:0C</div></div>
+          <div class="fp new"><div class="lb">New (SHA-256)</div><div class="v">B1:7E:03:5C:D9:42:A8:1F:66:E0:2B:C3:94:0D:7A:E5:<br>58:A1:F2:0B:3C:9E:47:D6:81:2F:B0:6A:C5:13:E9:74</div></div>
+          <div class="acts"><button class="btn dangerous">Trust New Certificate</button><button class="btn primary">Don't Connect</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="fnote">"Don't Connect" is the default button (Return); "Trust New Certificate" replaces the stored fingerprint and connects.</div>
+  </div>
+</div>
+
+<!-- =================================================================== -->
+<h2>iPhone — first launch and the Scanners sheet</h2>
+<div class="frames">
+
+  <div class="frame">
+    <span class="cap"><span class="id">I1</span>First launch: sheet opens by itself</span>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="fsheet" style="top:44px">
+        <div class="fbar"><span class="a"></span><span class="t">Scanners</span><span class="a r">Done</span></div>
+        <div class="fscroll">
+          <div class="ghd">Saved</div>
+          <div class="igroup"><div class="icell blank">No saved scanners. Add one below.</div></div>
+          <div class="ghd"><span class="spin"></span>On This Network</div>
+          <div class="igroup">
+            <div class="icell"><span class="main"><div>Office MFP</div><div class="sub mono">192.0.2.10</div></span><span class="add">Add</span></div>
+            <div class="icell blank" style="min-height:38px"><span class="spin"></span>&nbsp; Searching…</div>
+          </div>
+          <div class="gft">iPhone finds scanners through Bonjour.</div>
+          <div class="ghd">Add by Address</div>
+          <div class="igroup"><div class="icell"><span class="ifield"><span style="color:var(--muted)">IP, host, host:port or URL</span></span><span class="muted">Add</span></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="fnote">Same content as the Mac window, in an inset grouped list.</div>
+  </div>
+
+  <div class="frame">
+    <span class="cap"><span class="id">I2</span>Main screen with no scanner</span>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="nav"><span class="t">Scan</span><span class="gear">⚙︎</span></div>
+      <div class="scanner-pill"><span class="dot idle"></span><div><div>No Scanner</div><div class="sub">Tap to add a scanner</div></div><span class="chev">⌄</span></div>
+      <div class="pview"><div class="empty">
+        <div class="glyph">⌁</div>
+        <b>No scanner yet</b>
+        <span>Find a scanner on this network or enter its address.</span>
+        <span class="ipill-btn">Add Scanner</span>
+      </div></div>
+      <div class="bottom">
+        <div class="side-act off"><span class="ic">◎</span>Preview</div>
+        <div class="shutter off"><i></i></div>
+        <div class="side-act off"><span class="ic">⇪</span>Export</div>
+      </div>
+    </div>
+    <div class="fnote">Shown after Done with no scanner. "Add Scanner" and the pill open the Scanners sheet.</div>
+  </div>
+
+  <div class="frame">
+    <span class="cap"><span class="id">I3</span>Saved scanners, swipe to rename or remove</span>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="fsheet" style="top:44px">
+        <div class="fbar"><span class="a"></span><span class="t">Scanners</span><span class="a r">Done</span></div>
+        <div class="fscroll">
+          <div class="ghd">Saved</div>
+          <div class="igroup">
+            <div class="icell"><span class="dot"></span><span class="main"><div>Office MFP</div><div class="sub">192.0.2.10 · Ready</div></span><span class="ck">✓</span></div>
+            <div class="swipe">
+              <div class="icell"><span class="dot bad"></span><span class="main"><div>Studio Scanner 🔒</div><div class="sub">192.0.2.20:8443 · Not reachable</div></span></div>
+              <div class="acts"><span class="ren">Rename</span><span class="del">Remove</span></div>
+            </div>
+            <div class="icell"><span class="dot idle"></span><span class="main"><div>Archive Room</div><div class="sub">[2001:db8::40] · Checking…</div></span></div>
+          </div>
+          <div class="gft">Tap a scanner to use it.</div>
+          <div class="ghd">On This Network<span class="r">Search Again</span></div>
+          <div class="igroup">
+            <div class="icell"><span class="main"><div>Office MFP</div><div class="sub mono">192.0.2.10</div></span><span class="muted">Saved</span></div>
+            <div class="icell"><span class="main"><div>Front Desk Copier</div><div class="sub mono">192.0.2.31</div></span><span class="add">Add</span></div>
+          </div>
+          <div class="ghd">Add by Address</div>
+          <div class="igroup"><div class="icell"><span class="ifield"><span style="color:var(--muted)">IP, host, host:port or URL</span></span><span class="muted">Add</span></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="fnote">Swipe left: Rename and Remove. A long press gives the same two items in a context menu. The checkmark marks the scanner in use.</div>
+  </div>
+
+  <div class="frame">
+    <span class="cap"><span class="id">I4</span>Inline rename</span>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="fsheet" style="top:44px">
+        <div class="fbar"><span class="a">Cancel</span><span class="t">Scanners</span><span class="a r">Save</span></div>
+        <div class="fscroll">
+          <div class="ghd">Saved</div>
+          <div class="igroup">
+            <div class="icell"><span class="dot"></span><span class="main"><div>Office MFP</div><div class="sub">192.0.2.10 · Ready</div></span><span class="ck">✓</span></div>
+            <div class="icell"><span class="dot bad"></span><span class="ifield" style="box-shadow:0 0 0 1.5px var(--accent)">Studio Scanner 2nd floor<span class="caret" style="display:inline-block;width:1px;height:14px;background:var(--accent);vertical-align:-2px"></span></span></div>
+            <div class="icell"><span class="dot idle"></span><span class="main"><div>Archive Room</div><div class="sub">[2001:db8::40] · Not checked</div></span></div>
+          </div>
+          <div class="gft">The name stays in this app. An empty name returns the found name.</div>
+        </div>
+        <div class="kbd"><div class="kr"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="kr"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="kr"><i class="m"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="m"></i></div><div class="kr"><i class="m"></i><i class="w"></i><i class="m"></i></div></div>
+      </div>
+    </div>
+    <div class="fnote">Return or Save keeps the name; Cancel restores it.</div>
+  </div>
+
+  <div class="frame">
+    <span class="cap"><span class="id">I5</span>Add by address: error, nothing found</span>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="fsheet" style="top:44px">
+        <div class="fbar"><span class="a"></span><span class="t">Scanners</span><span class="a r">Done</span></div>
+        <div class="fscroll">
+          <div class="ghd">On This Network<span class="r">Search Again</span></div>
+          <div class="igroup"><div class="icell blank"><span><b style="color:var(--text)">No scanners found.</b><br>Some scanners do not announce themselves. Add the scanner by its address.</span></div></div>
+          <div class="ghd">Add by Address</div>
+          <div class="igroup"><div class="icell"><span class="ifield bad mono">192.0.2.50:70000</span><span class="muted">Add</span></div></div>
+          <div class="gft err">The port must be from 1 to 65535.</div>
+        </div>
+        <div class="kbd"><div class="kr"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="kr"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="kr"><i class="m"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="m"></i></div><div class="kr"><i class="m"></i><i class="w"></i><i class="m"></i></div></div>
+      </div>
+    </div>
+    <div class="fnote">The keyboard is the URL keyboard without autocorrect. Saved section is hidden here only to fit the frame.</div>
+  </div>
+
+  <div class="frame">
+    <span class="cap"><span class="id">I6</span>Local network access denied</span>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="fsheet" style="top:44px">
+        <div class="fbar"><span class="a"></span><span class="t">Scanners</span><span class="a r">Done</span></div>
+        <div class="fscroll">
+          <div class="ghd">Saved</div>
+          <div class="igroup">
+            <div class="icell"><span class="dot bad"></span><span class="main"><div>Office MFP</div><div class="sub">192.0.2.10 · Not reachable</div></span><span class="ck">✓</span></div>
+          </div>
+          <div class="ghd">On This Network</div>
+          <div class="errbox" style="margin:0"><b>Local network access is off</b>Mere Scan Dock cannot find or reach scanners. Allow it in Settings › Privacy &amp; Security › Local Network.
+            <div class="acts"><span>Open Settings</span><span>Search Again</span></div></div>
+          <div class="ghd">Add by Address</div>
+          <div class="igroup"><div class="icell"><span class="ifield"><span style="color:var(--muted)">IP, host, host:port or URL</span></span><span class="muted">Add</span></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="fnote">Open Settings opens the app page in the iOS Settings app.</div>
+  </div>
+</div>
+
+<!-- =================================================================== -->
+<h2>iPhone — scanner choice on the main screen</h2>
+<div class="frames">
+  <div class="frame">
+    <span class="cap"><span class="id">I7</span>Scanner picker open</span>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="nav"><span class="t">Scan</span><span class="gear">⚙︎</span></div>
+      <div class="scanner-pill open"><span class="dot"></span><div><div>Office MFP</div><div class="sub">Ready · Gray · 300 dpi</div></div><span class="chev">⌄</span></div>
+      <div class="imenu" style="top:150px">
+        <div class="it"><span class="ck">✓</span><span class="dot"></span><div><div>Office MFP</div><div class="sub">Ready</div></div></div>
+        <div class="it"><span class="ck"></span><span class="dot bad"></span><div><div>Studio Scanner</div><div class="sub">Not reachable</div></div></div>
+        <div class="it"><span class="ck"></span><span class="dot idle"></span><div><div>Archive Room</div><div class="sub">Not checked</div></div></div>
+        <div class="gap"></div>
+        <div class="it">Manage Scanners…<span class="r">⚙︎</span></div>
+      </div>
+      <div class="pview"><div class="page" style="opacity:.25"></div></div>
+      <div class="bottom">
+        <div class="side-act"><span class="ic">◎</span>Preview</div>
+        <div class="shutter"><i></i></div>
+        <div class="side-act off"><span class="ic">⇪</span>Export</div>
+      </div>
+    </div>
+    <div class="fnote">The pill opens a pull-down menu, not the scan settings. Scan settings stay on the gear. In the settings sheet the Scanner group (address, Connect, Disconnect) becomes one row "Scanners ›" that opens the Scanners sheet.</div>
+  </div>
+
+  <div class="frame">
+    <span class="cap"><span class="id">I8</span>Scanner not reachable</span>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="nav"><span class="t">Scan</span><span class="gear">⚙︎</span></div>
+      <div class="scanner-pill"><span class="dot bad"></span><div><div>Studio Scanner</div><div class="sub">Not reachable</div></div><span class="chev">⌄</span></div>
+      <div class="errbox bad"><b>Cannot reach the scanner</b>"Studio Scanner" does not answer. Check that it is on and on the same Wi-Fi network.
+        <div class="acts"><span>Retry</span><span>Choose Scanner</span></div></div>
+      <div class="pview"><div class="page" style="opacity:.25;max-height:240px"></div></div>
+      <div class="bottom">
+        <div class="side-act off"><span class="ic">◎</span>Preview</div>
+        <div class="shutter off"><i></i></div>
+        <div class="side-act off"><span class="ic">⇪</span>Export</div>
+      </div>
+    </div>
+    <div class="fnote">"Choose Scanner" opens the picker (I7). The local network card from v1 shows here instead when access is denied.</div>
+  </div>
+
+  <div class="frame">
+    <span class="cap"><span class="id">I9</span>Trust prompt (self-signed certificate)</span>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="nav"><span class="t">Scan</span><span class="gear">⚙︎</span></div>
+      <div class="scanner-pill"><span class="dot warn"></span><div><div>Studio Scanner</div><div class="sub">Connecting</div></div><span class="chev">⌄</span></div>
+      <div class="dim"></div>
+      <div class="ialert">
+        <div class="bd">
+          <b>Trust "Studio Scanner"?</b>
+          <p>192.0.2.20:8443 uses a self-signed certificate. Compare the fingerprint with the one on the scanner's web page or report.</p>
+          <div class="fp"><div class="lb">SHA-256</div><div class="v">4F:2A:9C:E1:07:B3:5D:88:61:0F:C4:A2:3E:97:D0:1B:7C:55:E8:02:AF:39:16:C7:B4:6E:D3:28:90:5A:F1:0C</div></div>
+        </div>
+        <div class="bt b">Trust and Connect</div>
+        <div class="bt">Cancel</div>
+      </div>
+      <div class="pview"></div>
+      <div class="bottom">
+        <div class="side-act off"><span class="ic">◎</span>Preview</div>
+        <div class="shutter off"><i></i></div>
+        <div class="side-act off"><span class="ic">⇪</span>Export</div>
+      </div>
+    </div>
+    <div class="fnote">Same rule as on the Mac (M8).</div>
+  </div>
+
+  <div class="frame">
+    <span class="cap"><span class="id">I10</span>Changed certificate warning</span>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="sbar"><span>9:41</span><span>●●●</span></div>
+      <div class="nav"><span class="t">Scan</span><span class="gear">⚙︎</span></div>
+      <div class="scanner-pill"><span class="dot bad"></span><div><div>Studio Scanner</div><div class="sub">Not connected</div></div><span class="chev">⌄</span></div>
+      <div class="dim"></div>
+      <div class="ialert">
+        <div class="bd">
+          <b>Certificate changed</b>
+          <p>The certificate of "Studio Scanner" is not the trusted one. The app did not connect.</p>
+          <div class="fp"><div class="lb">Trusted</div><div class="v">4F:2A:9C:E1:07:B3:5D:88:…:5A:F1:0C</div></div>
+          <div class="fp new"><div class="lb">New</div><div class="v">B1:7E:03:5C:D9:42:A8:1F:66:E0:2B:C3:94:0D:7A:E5:58:A1:F2:0B:3C:9E:47:D6:81:2F:B0:6A:C5:13:E9:74</div></div>
+        </div>
+        <div class="bt b">Don't Connect</div>
+        <div class="bt d">Trust New Certificate</div>
+      </div>
+      <div class="pview"></div>
+      <div class="bottom">
+        <div class="side-act off"><span class="ic">◎</span>Preview</div>
+        <div class="shutter off"><i></i></div>
+        <div class="side-act off"><span class="ic">⇪</span>Export</div>
+      </div>
+    </div>
+    <div class="fnote">The trusted fingerprint is shortened to fit; the new one is shown in full.</div>
+  </div>
+</div>
+
+<!-- =================================================================== -->
+<h2>What changes against v1</h2>
+<div class="notes">
+  <p><b>1. Scanner list, not an address field.</b> The app keeps several named scanners. The address field, Connect, Disconnect and Recent leave the main window.</p>
+  <p><b>2. One place to manage scanners.</b> macOS: the Scanners window is the Settings window (⌘, and "Manage Scanners…"). iPhone: a full-screen sheet from the scanner pill, the empty state and the settings sheet.</p>
+  <p><b>3. Choice stays one click away.</b> macOS toolbar combo box; iPhone pill with a pull-down menu. Both end with "Manage Scanners…".</p>
+  <p><b>4. Search and address are equal paths.</b> The search runs when the sheet or window opens; the address field is always visible below it.</p>
+  <p><b>5. HTTPS trust on first use.</b> The app shows the SHA-256 fingerprint once, stores it, and stops with a warning when it changes.</p>
+  <p><b>Open questions:</b> see the design decisions in the report to the owner; record the answers in the plan Decision log.</p>
+</div>
+
+<script>
+  document.querySelectorAll('.theme-toggle button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.documentElement.setAttribute('data-theme', b.dataset.set);
+      document.querySelectorAll('.theme-toggle button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    });
+  });
+</script>
+</body>
+</html>
