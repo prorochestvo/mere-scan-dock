@@ -10,11 +10,14 @@ enum CreateMode { ok, drop, hang, malformed }
 
 /// A loopback WS-Scan server with synthetic, scriptable responses.
 class FakeScanner {
-  FakeScanner._(this._server) {
+  FakeScanner._(this._server, {this.secure = false}) {
     _server.listen(_handle);
   }
 
   final HttpServer _server;
+
+  /// Whether the fake serves TLS.
+  final bool secure;
   final requests = <String>[];
 
   /// Returns a SOAP fault for CreateScanJob when set.
@@ -95,16 +98,27 @@ class FakeScanner {
   );
 
   /// Binds [address] (loopback by default) on [port] (0 picks a free port).
+  ///
+  /// With [tls] the fake serves HTTPS with that context.
   static Future<FakeScanner> start({
     InternetAddress? address,
     int port = 0,
-  }) async => FakeScanner._(
-    await HttpServer.bind(address ?? InternetAddress.loopbackIPv4, port),
-  );
+    SecurityContext? tls,
+  }) async {
+    final host = address ?? InternetAddress.loopbackIPv4;
+    return tls == null
+        ? FakeScanner._(await HttpServer.bind(host, port))
+        : FakeScanner._(
+            await HttpServer.bindSecure(host, port, tls),
+            secure: true,
+          );
+  }
 
   int get port => _server.port;
 
-  Uri get endpoint => Uri.parse('http://127.0.0.1:${_server.port}/scanner');
+  Uri get endpoint => Uri.parse(
+    '${secure ? 'https' : 'http'}://127.0.0.1:${_server.port}/scanner',
+  );
 
   Iterable<String> requestsFor(String op) =>
       requests.where((r) => r.contains('${op}Request'));

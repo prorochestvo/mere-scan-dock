@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:xml/xml.dart';
@@ -152,6 +153,13 @@ class WsdTimeouts {
 /// A WS-Scan client for one scanner endpoint.
 ///
 /// It runs one page job at a time. [cancel] aborts the active job.
+///
+/// HTTPS without [pinnedDigest] uses the platform trust of [securityContext].
+/// When that trust rejects the certificate, the request fails with
+/// [CertificateUntrusted]. With [pinnedDigest] the client trusts only a leaf
+/// certificate with that SHA-256 digest at this host and port, and any other
+/// certificate fails with [CertificateChanged]. An injected [client] skips
+/// all certificate handling.
 class WsdClient {
   WsdClient(
     this.endpoint, {
@@ -163,10 +171,80 @@ class WsdClient {
       Duration(seconds: 4),
       Duration(seconds: 8),
     ],
-  }) : _client =
-           client ??
-           IOClient(HttpClient()..connectionTimeout = timeouts.connect),
-       _trace = trace ?? _noTrace;
+    SecurityContext? securityContext,
+    this.pinnedDigest,
+  }) : _trace = trace ?? _noTrace {
+    final pin = pinnedDigest;
+    if (pin != null && !isCertificateDigest(pin)) {
+      throw ArgumentError.value(
+        pin,
+        'pinnedDigest',
+        'must be 64 lowercase hexadecimal characters',
+      );
+    }
+    _injected = client;
+    _securityContext = securityContext;
+  }
+
+  /// SHA-256 of the trusted leaf certificate, or null without a pin.
+  final String? pinnedDigest;
+
+  http.Client? _injected;
+  SecurityContext? _securityContext;
+
+  /// Open per-request clients. [close] closes them.
+  final _open = <http.Client>{};
+  bool _closed = false;
+
+  /// Returns the client for one request.
+  ///
+  /// An injected client is shared and skips certificate handling. Otherwise
+  /// the request gets its own client, whose certificate callback writes to
+  /// [capture] only. Capture then belongs to that request, whatever else
+  /// runs or is cancelled at the same time. The caller passes the result to
+  /// [_release].
+  http.Client _acquire(_Capture capture) {
+    final injected = _injected;
+    if (injected != null) return injected;
+    if (_closed) throw http.ClientException('the client is closed');
+    final pin = pinnedDigest;
+    final http.Client client;
+    if (endpoint.scheme != 'https') {
+      client = IOClient(HttpClient()..connectionTimeout = timeouts.connect);
+    } else {
+      final io = HttpClient(
+        context: pin != null
+            ? SecurityContext(withTrustedRoots: false)
+            : (_securityContext ?? SecurityContext.defaultContext),
+      )..connectionTimeout = timeouts.connect;
+      io.badCertificateCallback = (cert, host, port) {
+        final digest = crypto.sha256.convert(cert.der).toString();
+        if (digest == pin) {
+          return _bareHost(host) == _bareHost(endpoint.host) &&
+              port == _effectivePort;
+        }
+        capture.rejected = _RejectedCertificate(host, port, digest);
+        return false;
+      };
+      client = IOClient(io);
+    }
+    _open.add(client);
+    return client;
+  }
+
+  void _release(http.Client client) {
+    if (identical(client, _injected)) return;
+    if (_open.remove(client)) client.close();
+  }
+
+  int get _effectivePort => endpoint.hasPort ? endpoint.port : 443;
+
+  static String _bareHost(String host) {
+    final h = host.toLowerCase();
+    return h.startsWith('[') && h.endsWith(']')
+        ? h.substring(1, h.length - 1)
+        : h;
+  }
 
   final Uri endpoint;
   final WsdTimeouts timeouts;
@@ -174,7 +252,6 @@ class WsdClient {
   /// Waits between `CreateScanJob` retries while the scanner is busy.
   final List<Duration> busyRetryDelays;
 
-  final http.Client _client;
   final WsdTrace _trace;
 
   static void _noTrace(String event, [String? detail]) {}
@@ -192,7 +269,13 @@ class WsdClient {
   Future<void>? _cancelling;
   Completer<void>? _inflight;
 
-  void close() => _client.close();
+  void close() {
+    _closed = true;
+    _injected?.close();
+    for (final c in _open.toList()) {
+      _release(c);
+    }
+  }
 
   void _emit(String event, [String? detail]) {
     if (detail != null && detail.length > maxTraceDetail) {
@@ -300,6 +383,8 @@ class WsdClient {
         rethrow;
       } on UnknownJobOutcome {
         rethrow;
+      } on CertificateChallenge {
+        rethrow; // The handshake failed: the job request did not reach the peer.
       } on ScanTimeout catch (e) {
         throw UnknownJobOutcome(e);
       } on ScanTransportFailure catch (e) {
@@ -470,7 +555,9 @@ class WsdClient {
 
   Future<void> _sendCancelJob(String jobId, Duration timeout) async {
     final abort = Completer<void>();
+    http.Client? client;
     try {
+      client = _acquire(_Capture());
       final envelope = buildEnvelope(
         to: endpoint.toString(),
         action: ScanAction.cancelJob,
@@ -487,7 +574,7 @@ class WsdClient {
             ..bodyBytes = utf8.encode(envelope);
       // One deadline covers the headers and the body.
       final (code, bytes) = await () async {
-        final res = await _client.send(req);
+        final res = await client!.send(req);
         return (res.statusCode, await _readLimited(res.stream));
       }().timeout(timeout);
       _emit(
@@ -495,9 +582,13 @@ class WsdClient {
         'status=$code\n${utf8.decode(bytes, allowMalformed: true)}',
       );
     } on Exception catch (e) {
-      _emit('error CancelJob', e.toString());
+      _emit(
+        'error CancelJob',
+        e is CertificateChallenge ? 'certificate' : e.toString(),
+      );
     } finally {
       if (!abort.isCompleted) abort.complete();
+      if (client != null) _release(client);
     }
   }
 
@@ -660,17 +751,20 @@ class WsdClient {
     _emit('request $op', envelope);
     final abort = Completer<void>();
     _inflight = abort;
+    final capture = _Capture();
+    http.Client? client;
     var deadlineHit = false;
     final timer = Timer(overall, () {
       deadlineHit = true;
       if (!abort.isCompleted) abort.complete();
     });
     try {
+      client = _acquire(capture);
       final req =
           http.AbortableRequest('POST', endpoint, abortTrigger: abort.future)
             ..headers['Content-Type'] = 'application/soap+xml; charset=utf-8'
             ..bodyBytes = utf8.encode(envelope);
-      final res = await _client
+      final res = await client
           .send(req)
           .timeout(
             timeouts.firstByte,
@@ -693,9 +787,25 @@ class WsdClient {
       return await handle(res, stream);
     } on Exception catch (e) {
       if (!abort.isCompleted) abort.complete();
-      _emit('error $op', e.toString());
+      final rejected = e is ScanFailure ? null : capture.rejected;
+      _emit('error $op', rejected == null ? e.toString() : 'certificate');
       if (_cancelRequested) throw const ScanCancelled();
       if (deadlineHit) throw ScanTimeout('the overall time limit');
+      if (rejected != null) {
+        final pin = pinnedDigest;
+        throw pin == null
+            ? CertificateUntrusted(
+                host: rejected.host,
+                port: rejected.port,
+                observedDigest: rejected.digest,
+              )
+            : CertificateChanged(
+                host: rejected.host,
+                port: rejected.port,
+                observedDigest: rejected.digest,
+                storedDigest: pin,
+              );
+      }
       throw switch (e) {
         ScanFailure() || WsdFault() || WsdProtocolException() => e,
         TimeoutException(:final message) => ScanTimeout(message ?? 'a wait'),
@@ -703,6 +813,7 @@ class WsdClient {
       };
     } finally {
       timer.cancel();
+      if (client != null) _release(client);
       if (identical(_inflight, abort)) _inflight = null;
       if (!_pageActive) _cancelRequested = false;
     }
@@ -733,6 +844,19 @@ Future<T> _mapFaults<T>(Future<T> Function() run) async {
   } on WsdFault catch (f) {
     throw failureFromFault(f);
   }
+}
+
+/// The certificate that the handshake of one request rejected.
+class _Capture {
+  _RejectedCertificate? rejected;
+}
+
+class _RejectedCertificate {
+  _RejectedCertificate(this.host, this.port, this.digest);
+
+  final String host;
+  final int port;
+  final String digest;
 }
 
 class _Response {
