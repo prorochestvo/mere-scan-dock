@@ -4,6 +4,9 @@ import FlutterMacOS
 class MainFlutterWindow: NSWindow {
   private var bonjourChannel: BonjourChannel?
 
+  /// The Settings window. `AppDelegate` opens it.
+  private(set) var settingsHost: SettingsWindowHost?
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -17,6 +20,11 @@ class MainFlutterWindow: NSWindow {
     let channel = BonjourChannel()
     channel.register(messenger: flutterViewController.engine.binaryMessenger)
     bonjourChannel = channel
+
+    // The Settings window gets its own engine. The discovery channel stays on
+    // the main engine only.
+    settingsHost = SettingsWindowHost(
+      mainMessenger: flutterViewController.engine.binaryMessenger, mainWindow: self)
 
     super.awakeFromNib()
   }

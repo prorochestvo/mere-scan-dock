@@ -375,6 +375,20 @@ class ScanSession extends ChangeNotifier {
     await connect(owner: owner);
   }
 
+  /// Runs [change] on the saved scanners. A connection that the change
+  /// starts shows its trust prompt on the surface of [owner].
+  Future<T> changeScanners<T>(
+    Future<T> Function() change, {
+    Object? owner,
+  }) async {
+    _selectionOwner = owner;
+    try {
+      return await change();
+    } finally {
+      _selectionOwner = null;
+    }
+  }
+
   /// The selection changed: drop the old connection and connect to the new
   /// scanner, or show that none is selected.
   void _onControllerChanged() {
