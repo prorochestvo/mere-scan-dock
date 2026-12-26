@@ -130,6 +130,7 @@ class ScanSession extends ChangeNotifier {
   ScanSession(this._deps, this._controller) {
     _pages.addListener(_notify);
     _controller.lockReason = _lockReason;
+    _controller.sessionRowState = _rowState;
     _controller.addListener(_onControllerChanged);
     _boundId = _controller.selected?.id;
   }
@@ -148,6 +149,9 @@ class ScanSession extends ChangeNotifier {
   String? _reportedError;
 
   Future<void> _pendingConnect = Future.value();
+
+  /// True after a connection attempt failed and until the next one starts.
+  bool _connectFailed = false;
 
   SessionPhase _phase = SessionPhase.disconnected;
   String _status = 'Enter the scanner address, then connect.';
@@ -323,6 +327,18 @@ class ScanSession extends ChangeNotifier {
     _notify();
   }
 
+  /// The state of the selected scanner row, from the connection.
+  ScannerRowState _rowState() => switch (_phase) {
+    SessionPhase.connecting => ScannerRowState.connecting,
+    SessionPhase.ready ||
+    SessionPhase.scanning ||
+    SessionPhase.saving => ScannerRowState.ready,
+    SessionPhase.disconnected =>
+      _connectFailed
+          ? ScannerRowState.notReachable
+          : ScannerRowState.notChecked,
+  };
+
   /// Why the selected scanner cannot change now, or null when it can.
   String? _lockReason() {
     if (!_pages.isEmpty) return 'Start a new document to change the scanner.';
@@ -364,6 +380,7 @@ class ScanSession extends ChangeNotifier {
       return;
     }
     _boundId = selected?.id;
+    _connectFailed = false;
     _connectToken++;
     _clearPreview();
     _closeClient();
@@ -403,6 +420,7 @@ class ScanSession extends ChangeNotifier {
     _boundId = scanner.id;
     _host = endpoint.host;
     _phase = SessionPhase.connecting;
+    _connectFailed = false;
     _retry = null;
     _setStatus('Connecting to the scanner.');
     _closeClient();
@@ -424,12 +442,14 @@ class ScanSession extends ChangeNotifier {
           ? defaults.resolution
           : usable.first;
       _phase = SessionPhase.ready;
+      unawaited(_controller.recordFoundName(scanner.id, caps.name));
       _setStatus('Connected. Place a sheet on the glass, then scan.');
     } on Exception catch (e) {
       if (stale()) return;
       _caps = null;
       _closeClient();
       _phase = SessionPhase.disconnected;
+      _connectFailed = true;
       if (isLocalNetworkDenied(e)) _retry = _Retry.connect;
       _setStatus(describeError(e), error: true);
     }
@@ -800,6 +820,7 @@ class ScanSession extends ChangeNotifier {
     _disposed = true;
     _controller.removeListener(_onControllerChanged);
     _controller.lockReason = () => null;
+    _controller.sessionRowState = () => ScannerRowState.notChecked;
     _progressTimer?.cancel();
     _progressTimer = null;
     final client = _client;
