@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -89,7 +90,7 @@ void main() {
     await t.pumpWidget(
       MaterialApp(
         theme: lightTheme(),
-        home: MacScanScreen(session: s),
+        home: MacScanScreen(session: s, controller: h.controller),
       ),
     );
     await t.pump();
@@ -97,12 +98,7 @@ void main() {
   }
 
   Future<void> connect(WidgetTester t) async {
-    await t.enterText(
-      find.byKey(const Key('address')),
-      '127.0.0.1:${fake.endpoint.port}',
-    );
-    await t.pump();
-    await t.tap(find.byKey(const Key('connect')));
+    unawaited(s.connectAddress('127.0.0.1:${fake.endpoint.port}'));
     await until(t, () => s.phase == SessionPhase.ready);
     await t.pump();
   }
@@ -169,9 +165,9 @@ void main() {
       ),
       findsOneWidget,
     );
-    final field = t.widget<TextField>(find.byKey(const Key('address')));
-    expect(field.controller!.text, '192.0.2.10');
-    expect(find.text('Recent: 192.0.2.10'), findsOneWidget);
+    expect(find.text('Connecting… · 192.0.2.10'), findsOneWidget);
+    expect(find.byKey(const Key('address')), findsNothing);
+    expect(find.byKey(const Key('connect')), findsNothing);
     expect(
       t.widget<ScannerChip>(find.byType(ScannerChip)).state,
       ScannerState.connecting,
@@ -343,43 +339,40 @@ void main() {
   ) async {
     await pumpScreen(t);
     expect(t.getRect(find.byKey(const Key('saveAs'))).right, 1180 - 16);
-    expect(t.getTopLeft(find.byKey(const Key('address'))).dy, lessThan(120));
-  });
-
-  screenTest('an invalid address shows under the field and blocks Connect', (
-    t,
-  ) async {
-    await pumpScreen(t);
-    await t.enterText(find.byKey(const Key('address')), 'host:99999');
-    await t.pump();
-    expect(find.textContaining('port must be from 1 to 65535'), findsOneWidget);
     expect(
-      t.widget<OutlinedButton>(find.byKey(const Key('connect'))).onPressed,
-      isNull,
+      t.getTopLeft(find.byKey(const Key('scanners-gear'))).dy,
+      lessThan(120),
     );
-    expect(find.byType(ErrorCard), findsNothing);
   });
 
-  screenTest('an error shows in a card that can be dismissed', (t) async {
+  screenTest('an unreachable scanner shows a card with Retry and Manage '
+      'Scanners', (t) async {
     await pumpScreen(t);
     // Port 1 on loopback refuses the connection.
-    await t.enterText(find.byKey(const Key('address')), '127.0.0.1:1');
-    await t.pump();
-    await t.tap(find.byKey(const Key('connect')));
+    unawaited(s.connectAddress('127.0.0.1:1'));
     await until(t, () => s.statusIsError);
     await t.pump();
     expect(find.byType(ErrorCard), findsOneWidget);
-    expect(find.text('Retry'), findsNothing);
+    expect(find.text('Cannot connect to 127.0.0.1:1'), findsOneWidget);
+    expect(find.text('Dismiss'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.byKey(const Key('error-manage')), findsOneWidget);
     expect(
       t.widget<ScannerChip>(find.byType(ScannerChip)).state,
       ScannerState.notReachable,
     );
-    await t.tap(find.text('Dismiss'));
+    expect(
+      t.widget<Text>(find.byKey(const Key('status'))).data,
+      '127.0.0.1:1 is not reachable.',
+    );
+    // Manage Scanners… asks for the Scanners window.
+    expect(h.controller.scannersRequested, isFalse);
+    await t.tap(find.byKey(const Key('error-manage')));
     await t.pump();
-    expect(find.byType(ErrorCard), findsNothing);
-    // The same error again shows a new card.
+    expect(h.controller.scannersRequested, isTrue);
+    // Retry connects again to the same scanner.
     final serial = s.statusSerial;
-    await t.tap(find.byKey(const Key('connect')));
+    await t.tap(find.text('Retry'));
     await until(
       t,
       () => s.statusSerial > serial + 1 && s.phase == SessionPhase.disconnected,
@@ -388,24 +381,17 @@ void main() {
     expect(find.byType(ErrorCard), findsOneWidget);
   });
 
-  screenTest('Disconnect replaces Connect; pages lock the scanner', (t) async {
+  screenTest('pages lock the other rows', (t) async {
     await pumpScreen(t);
     await connect(t);
-    expect(find.byKey(const Key('connect')), findsNothing);
-    await t.tap(find.byKey(const Key('disconnect')));
+    await t.runAsync(() => h.controller.add('192.0.2.77'));
     await t.pump();
-    expect(s.phase, SessionPhase.disconnected);
-    expect(s.capabilities, isNull);
-    expect(find.byKey(const Key('connect')), findsOneWidget);
-    await connect(t);
+    expect(find.byKey(const Key('scanner-locked')), findsNothing);
     await t.tap(find.byKey(const Key('scan')));
     await until(t, () => s.pageCount == 1 && s.phase == SessionPhase.ready);
     await t.pump();
-    expect(
-      t.widget<OutlinedButton>(find.byKey(const Key('disconnect'))).onPressed,
-      isNull,
-    );
     expect(find.byKey(const Key('scanner-locked')), findsOneWidget);
+    expect(find.text('Start a new document to change the scanner.'), findsOne);
   });
 
   group('Save As', () {

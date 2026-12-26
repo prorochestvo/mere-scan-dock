@@ -6,6 +6,7 @@ import '../scanner_controller.dart';
 import '../theme.dart';
 import 'settings_relay.dart';
 import 'settings_snapshot.dart';
+import 'trust_sheet.dart';
 
 const _permissionUri =
     'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork';
@@ -40,6 +41,13 @@ class _ScannersViewState extends State<ScannersView> {
   bool _interacted = false;
   bool _autoFocusScheduled = false;
   bool _savingRename = false;
+
+  /// The highest address focus request this view handled.
+  int _handledAddressRequest = 0;
+
+  /// The id of the newest trust request the user answered. Ids grow, so a
+  /// late snapshot of an answered request never shows its sheet again.
+  int _decidedTrust = 0;
 
   @override
   void initState() {
@@ -206,8 +214,22 @@ class _ScannersViewState extends State<ScannersView> {
     return KeyEventResult.ignored;
   }
 
+  void _decideTrust(SettingsTrust trust, bool approve) {
+    if (trust.id <= _decidedTrust) return;
+    setState(() => _decidedTrust = trust.id);
+    _command('trust', {'id': trust.id, 'approve': approve});
+  }
+
   void _maybeFocusAddress(SettingsSnapshot? snapshot) {
     if (snapshot == null) return;
+    final request = snapshot.addAddressRequest;
+    if (request != null && request > _handledAddressRequest) {
+      _handledAddressRequest = request;
+      _interacted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _addressFocus.requestFocus();
+      });
+    }
     final newSession = _lastSession != snapshot.session;
     if (newSession) {
       _interacted = false;
@@ -255,7 +277,8 @@ class _ScannersViewState extends State<ScannersView> {
         cursor == null ||
         (snapshot.lockReason != null && cursor.id == snapshot.selectedId);
     final savedError = snapshot.error;
-    return Scaffold(
+    final trust = snapshot.trust;
+    final page = Scaffold(
       body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 20, 20, 20),
         child: Column(
@@ -411,6 +434,19 @@ class _ScannersViewState extends State<ScannersView> {
           ],
         ),
       ),
+    );
+    if (trust == null || trust.id <= _decidedTrust) return page;
+    return Stack(
+      children: [
+        ExcludeFocus(child: page),
+        Positioned.fill(
+          child: TrustSheet(
+            key: ValueKey(trust.id),
+            prompt: TrustPrompt.fromSnapshot(trust),
+            onDecision: (approve) => _decideTrust(trust, approve),
+          ),
+        ),
+      ],
     );
   }
 

@@ -117,11 +117,12 @@ class _MereScanAppState extends State<MereScanApp> with WidgetsBindingObserver {
     unawaited(_startScanners());
   }
 
-  /// Loads the saved scanners once, connects to the selection, and asks for
-  /// the Scanners surface after the first frame when none is saved.
+  /// Loads the saved scanners once and connects to the selection. On iOS it
+  /// also asks for the Scanners surface after the first frame when none is
+  /// saved; macOS never opens the Scanners window by itself.
   Future<void> _startScanners() async {
     await _controller.start();
-    if (!mounted) return;
+    if (!mounted || _layout == AppLayout.mac) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _controller.requestScannersIfEmpty();
     });
@@ -153,7 +154,10 @@ class _MereScanAppState extends State<MereScanApp> with WidgetsBindingObserver {
       darkTheme: darkTheme(),
       themeMode: ThemeMode.system,
       home: switch (_layout) {
-        AppLayout.mac => MacScanScreen(session: _session),
+        AppLayout.mac => MacScanScreen(
+          session: _session,
+          controller: _controller,
+        ),
         AppLayout.ios => IosScanScreen(
           session: _session,
           exportKey: _exportKey,

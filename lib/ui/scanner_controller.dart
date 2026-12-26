@@ -110,12 +110,20 @@ class ScannerController extends ChangeNotifier {
   Future<void> _tail = Future.value();
   String? _error;
   bool _scannersRequested = false;
+  int _addAddressSerial = 0;
+  int? _addAddressRequest;
   bool _disposed = false;
 
   /// Returns why the selection is locked now, or null when it is free. The
   /// session sets it. A locked selection cannot change, and the selected
   /// scanner cannot be removed.
   String? Function() lockReason = _free;
+
+  /// Returns why the selection cannot move to another scanner now, or null.
+  /// The session sets it. It differs from [lockReason] only while a
+  /// connection is in progress: a click on another scanner then cancels the
+  /// attempt.
+  String? Function() selectLockReason = _free;
 
   static String? _free() => null;
 
@@ -179,7 +187,8 @@ class ScannerController extends ChangeNotifier {
     return request;
   }
 
-  void cancelTrustRequests(Object owner) {
+  /// Declines the requests of [owner]; null names the main window.
+  void cancelTrustRequests(Object? owner) {
     for (final request
         in _trustRequests.where((r) => identical(r.owner, owner)).toList()) {
       request.decline();
@@ -257,10 +266,38 @@ class ScannerController extends ChangeNotifier {
     _notify();
   }
 
+  /// Asks the surfaces to show the Scanners window and start a search there.
+  /// An open window starts a new search.
+  void findScanners() {
+    if (_scannersRequested) {
+      searchAgain();
+    } else {
+      requestScanners();
+    }
+  }
+
+  /// The serial of the pending request to focus the address field of the
+  /// Scanners window, or null. Serials grow for the life of the controller, so
+  /// a view that handled one never handles it again. Dismissing the window
+  /// clears the request.
+  int? get addAddressRequest => _addAddressRequest;
+
+  /// Asks the surfaces to show the Scanners window with the address field
+  /// focused.
+  void requestAddAddress() {
+    _addAddressRequest = ++_addAddressSerial;
+    if (_scannersRequested) {
+      _notify();
+    } else {
+      requestScanners();
+    }
+  }
+
   /// Marks the Scanners window as closed. The main screen stays usable.
   void dismissScanners() {
     if (!_scannersRequested) return;
     _scannersRequested = false;
+    _addAddressRequest = null;
     unawaited(_stopSearch());
     _notify();
   }
@@ -303,7 +340,8 @@ class ScannerController extends ChangeNotifier {
         !store.scanners.any((s) => s.id == id)) {
       return;
     }
-    _checkFree();
+    final reason = selectLockReason();
+    if (reason != null) throw ScannerChangeBlocked(reason);
     await _write(() => store.select(id));
     _changed();
   });

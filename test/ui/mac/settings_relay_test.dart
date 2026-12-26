@@ -147,6 +147,47 @@ void main() {
     });
   });
 
+  group('Add by Address request', () {
+    test(
+      'opens the window and reaches the snapshot of the new session',
+      () async {
+        h.controller.requestAddAddress();
+        await pumpEventQueue();
+        expect(native.shown, hasLength(1));
+        await client.start();
+        expect(client.snapshot!.addAddressRequest, 1);
+      },
+    );
+
+    test('an open window gets a newer snapshot with a new serial', () async {
+      await openWindow();
+      expect(client.snapshot!.addAddressRequest, isNull);
+      final before = client.snapshot!;
+      h.controller.requestAddAddress();
+      await pumpEventQueue();
+      expect(client.snapshot!.addAddressRequest, 1);
+      expect(client.snapshot!.revision, greaterThan(before.revision));
+      h.controller.requestAddAddress();
+      await pumpEventQueue();
+      expect(client.snapshot!.addAddressRequest, 2);
+    });
+
+    test(
+      'closing clears the request, so a reopen does not repeat it',
+      () async {
+        h.controller.requestAddAddress();
+        await pumpEventQueue();
+        await client.start();
+        expect(client.snapshot!.addAddressRequest, 1);
+        await native.close();
+        await pumpEventQueue();
+        expect(h.controller.addAddressRequest, isNull);
+        await openWindow();
+        expect(client.snapshot!.addAddressRequest, isNull);
+      },
+    );
+  });
+
   group('revision order', () {
     test('a change publishes a higher revision and no change publishes '
         'nothing', () async {

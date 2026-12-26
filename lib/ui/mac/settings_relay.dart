@@ -196,6 +196,7 @@ class SettingsRelayHost {
           ),
       ],
       error: _controller.error,
+      addAddressRequest: _controller.addAddressRequest,
       trust: owned ? _trust(trust) : null,
     );
   }

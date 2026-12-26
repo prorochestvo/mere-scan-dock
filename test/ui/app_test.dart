@@ -45,12 +45,12 @@ void main() {
     String name,
     AppLayout layout,
     Future<void> Function(WidgetTester t) body, {
-    String? remembered,
+    String? Function()? remembered,
   }) => testWidgets('$name (${layout.name})', (t) async {
     h.session.dispose();
     h = SessionHarness(
       root,
-      store: MemoryStore(remembered),
+      store: MemoryStore(remembered?.call()),
       exporter: exporter,
     );
     final controller = ScannerController(storage: h.storage, legacy: h.store);
@@ -81,37 +81,41 @@ void main() {
     return t.any(badge) ? int.parse(t.widget<Text>(badge).data!) : 0;
   }
 
-  appTest('shows the remembered address', AppLayout.mac, (t) async {
-    await until(t, () => addressText(t) == '192.0.2.10');
-  }, remembered: '192.0.2.10');
+  appTest(
+    'lists the remembered scanner in the sidebar',
+    AppLayout.mac,
+    (t) async {
+      await until(t, () => t.any(find.textContaining('192.0.2.10')));
+      expect(find.byKey(const Key('address')), findsNothing);
+      expect(find.byKey(const Key('find-scanners')), findsNothing);
+    },
+    remembered: () => '192.0.2.10',
+  );
 
   appTest('shows the remembered address', AppLayout.ios, (t) async {
     await t.tap(find.byKey(const Key('settings-button')));
     await t.pumpAndSettle();
     await until(t, () => addressText(t) == '192.0.2.10');
-  }, remembered: '192.0.2.10');
+  }, remembered: () => '192.0.2.10');
 
-  appTest('two pages then Save As builds a two-page PDF', AppLayout.mac, (
-    t,
-  ) async {
-    await t.enterText(
-      find.byKey(const Key('address')),
-      '127.0.0.1:${fake.endpoint.port}',
-    );
-    await t.pump();
-    await t.tap(find.byKey(const Key('connect')));
-    await until(t, () => t.any(find.textContaining('Ready')));
-    for (var n = 1; n <= 2; n++) {
-      await t.tap(find.byKey(const Key('scan')));
-      await until(t, () => macPages(t) == n);
-    }
-    await t.tap(find.byKey(const Key('saveAs')));
-    await t.pump();
-    await t.tap(find.byKey(const Key('saveConfirm')));
-    await until(t, () => exporter.bytes != null);
-    expect(pdfPageCount(exporter.bytes!), 2);
-    expect(macPages(t), 2);
-  });
+  appTest(
+    'two pages then Save As builds a two-page PDF',
+    AppLayout.mac,
+    (t) async {
+      await until(t, () => t.any(find.textContaining('Ready')));
+      for (var n = 1; n <= 2; n++) {
+        await t.tap(find.byKey(const Key('scan')));
+        await until(t, () => macPages(t) == n);
+      }
+      await t.tap(find.byKey(const Key('saveAs')));
+      await t.pump();
+      await t.tap(find.byKey(const Key('saveConfirm')));
+      await until(t, () => exporter.bytes != null);
+      expect(pdfPageCount(exporter.bytes!), 2);
+      expect(macPages(t), 2);
+    },
+    remembered: () => '127.0.0.1:${fake.endpoint.port}',
+  );
 
   appTest('two pages then Export builds a two-page PDF', AppLayout.ios, (
     t,

@@ -43,6 +43,8 @@ SettingsSnapshot _snapshot({
   DiscoveryState discoveryState = DiscoveryState.finished,
   List<SettingsFound> discovered = const [],
   String? error,
+  SettingsTrust? trust,
+  int? addAddressRequest,
 }) => SettingsSnapshot(
   session: session,
   revision: revision,
@@ -52,8 +54,22 @@ SettingsSnapshot _snapshot({
   discoveryState: discoveryState,
   discovered: discovered,
   error: error,
-  trust: null,
+  trust: trust,
+  addAddressRequest: addAddressRequest,
 );
+
+SettingsTrust _trust(int id, {TrustKind kind = TrustKind.firstUse}) =>
+    SettingsTrust(
+      id: id,
+      kind: kind,
+      scannerId: 'a',
+      scannerName: 'Office MFP',
+      address: '192.0.2.10',
+      observedDigest: List.filled(64, 'a').join(),
+      storedDigest: kind == TrustKind.changed
+          ? List.filled(64, 'b').join()
+          : null,
+    );
 
 SettingsRow _row(
   String id,
@@ -526,6 +542,130 @@ void main() {
             .hasFocus,
         isFalse,
       );
+    });
+  });
+
+  group('Trust sheet', () {
+    Future<({SettingsRelayClient client, _Link link})> pumpWith(
+      WidgetTester tester,
+      SettingsSnapshot snapshot,
+    ) async {
+      final app = await _pump(tester, snapshot);
+      addTearDown(app.client.dispose);
+      return app;
+    }
+
+    testWidgets('shows the sheet of the snapshot and sends the decision', (
+      tester,
+    ) async {
+      final app = await pumpWith(
+        tester,
+        _snapshot(
+          scanners: [
+            _row('a', '192.0.2.10', 'Office MFP', ScannerRowState.ready),
+          ],
+          trust: _trust(7),
+        ),
+      );
+      expect(find.byKey(const Key('trust-sheet')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('trust-approve')));
+      await tester.pump();
+      expect(app.link.commands.single.$1, 'trust');
+      expect(app.link.commands.single.$2, {
+        'id': 7,
+        'approve': true,
+        'session': 1,
+      });
+      expect(find.byKey(const Key('trust-sheet')), findsNothing);
+    });
+
+    testWidgets('a late snapshot of an answered request does not reopen the '
+        'sheet; the next request shows', (tester) async {
+      final app = await pumpWith(tester, _snapshot(trust: _trust(7)));
+      await tester.tap(find.byKey(const Key('trust-cancel')));
+      await tester.pump();
+      expect(app.link.commands.single.$2['approve'], isFalse);
+      await app.link.emit(_snapshot(revision: 2, trust: _trust(7)));
+      await tester.pump();
+      expect(find.byKey(const Key('trust-sheet')), findsNothing);
+      await app.link.emit(_snapshot(revision: 3, trust: _trust(8)));
+      await tester.pump();
+      expect(find.byKey(const Key('trust-sheet')), findsOneWidget);
+    });
+
+    testWidgets('Return and Escape take the safe action on a changed '
+        'certificate', (tester) async {
+      final app = await pumpWith(
+        tester,
+        _snapshot(trust: _trust(3, kind: TrustKind.changed)),
+      );
+      expect(find.byKey(const Key('trust-stored')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(app.link.commands.single.$2['approve'], isFalse);
+      await app.link.emit(
+        _snapshot(revision: 2, trust: _trust(4, kind: TrustKind.changed)),
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(app.link.commands, hasLength(2));
+      expect(app.link.commands.last.$2, {
+        'id': 4,
+        'approve': false,
+        'session': 1,
+      });
+    });
+
+    testWidgets('a snapshot without the request removes the sheet', (
+      tester,
+    ) async {
+      final app = await pumpWith(tester, _snapshot(trust: _trust(7)));
+      await app.link.emit(_snapshot(revision: 2));
+      await tester.pump();
+      expect(find.byKey(const Key('trust-sheet')), findsNothing);
+      expect(app.link.commands, isEmpty);
+    });
+  });
+
+  group('Add by Address request', () {
+    bool focused(WidgetTester tester) => tester
+        .widget<TextField>(find.byKey(const Key('address-field')))
+        .focusNode!
+        .hasFocus;
+
+    testWidgets('focuses the address field once per request', (tester) async {
+      final link = _Link(
+        _snapshot(
+          scanners: [_row('a', '192.0.2.10', 'A', ScannerRowState.ready)],
+          selectedId: 'a',
+          addAddressRequest: 1,
+        ),
+      );
+      final client = SettingsRelayClient(link);
+      await tester.pumpWidget(ScannersSettingsApp(client: client));
+      await tester.pump();
+      await tester.pump();
+      addTearDown(client.dispose);
+      expect(focused(tester), isTrue);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      // A later snapshot with the same serial does not focus again.
+      await link.emit(
+        _snapshot(
+          revision: 2,
+          scanners: [_row('a', '192.0.2.10', 'A', ScannerRowState.ready)],
+          addAddressRequest: 1,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(focused(tester), isFalse);
+      // A new serial focuses it again.
+      await link.emit(_snapshot(revision: 3, addAddressRequest: 2));
+      await tester.pump();
+      await tester.pump();
+      expect(focused(tester), isTrue);
     });
   });
 }
