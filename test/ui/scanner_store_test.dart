@@ -1,8 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/ui/address_store.dart';
-import 'package:merescandock/ui/scanner_store.dart';
+import 'package:merescan/ui/address_store.dart';
+import 'package:merescan/ui/scanner_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support.dart';

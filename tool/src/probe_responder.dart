@@ -1,7 +1,7 @@
 import 'package:xml/xml.dart';
 
-import 'package:merescandock/wsd/envelope.dart';
-import 'package:merescandock/wsd/ws_discovery.dart';
+import 'package:merescan/wsd/envelope.dart';
+import 'package:merescan/wsd/ws_discovery.dart';
 
 /// Builds a unicast ProbeMatches response for a valid ScanDeviceType Probe.
 String? buildProbeResponse(

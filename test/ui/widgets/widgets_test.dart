@@ -2,14 +2,14 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/ui/scan_progress.dart';
-import 'package:merescandock/ui/theme.dart';
-import 'package:merescandock/ui/widgets/dashed_border.dart';
-import 'package:merescandock/ui/widgets/error_card.dart';
-import 'package:merescandock/ui/widgets/page_strip.dart';
-import 'package:merescandock/ui/widgets/page_viewer.dart';
-import 'package:merescandock/ui/widgets/progress_view.dart';
-import 'package:merescandock/ui/widgets/scanner_chip.dart';
+import 'package:merescan/ui/scan_progress.dart';
+import 'package:merescan/ui/theme.dart';
+import 'package:merescan/ui/widgets/dashed_border.dart';
+import 'package:merescan/ui/widgets/error_card.dart';
+import 'package:merescan/ui/widgets/page_strip.dart';
+import 'package:merescan/ui/widgets/page_viewer.dart';
+import 'package:merescan/ui/widgets/progress_view.dart';
+import 'package:merescan/ui/widgets/scanner_chip.dart';
 
 Widget host(Widget child, {Brightness brightness = Brightness.light}) =>
     MaterialApp(

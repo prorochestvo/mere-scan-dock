@@ -4,11 +4,11 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
-import 'package:merescandock/document/document.dart';
-import 'package:merescandock/ui/export.dart';
-import 'package:merescandock/ui/scan_progress.dart';
-import 'package:merescandock/wsd/wsd.dart';
-import 'package:merescandock/ui/scan_session.dart';
+import 'package:merescan/document/document.dart';
+import 'package:merescan/ui/export.dart';
+import 'package:merescan/ui/scan_progress.dart';
+import 'package:merescan/wsd/wsd.dart';
+import 'package:merescan/ui/scan_session.dart';
 
 import '../wsd/fake_scanner.dart';
 import 'support.dart';

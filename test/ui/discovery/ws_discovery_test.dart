@@ -1,11 +1,11 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/ui/discovery/discovery.dart';
-import 'package:merescandock/ui/discovery/ws_discovery.dart';
-import 'package:merescandock/wsd/client.dart';
-import 'package:merescandock/wsd/model.dart';
-import 'package:merescandock/wsd/ws_discovery.dart' as wire;
+import 'package:merescan/ui/discovery/discovery.dart';
+import 'package:merescan/ui/discovery/ws_discovery.dart';
+import 'package:merescan/wsd/client.dart';
+import 'package:merescan/wsd/model.dart';
+import 'package:merescan/wsd/ws_discovery.dart' as wire;
 
 import '../../../tool/src/probe_responder.dart';
 

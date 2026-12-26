@@ -48,18 +48,17 @@ Rect? globalRectOf(GlobalKey key) {
 
 /// The application. [dependencies] default to the platform parts and
 /// [layout] defaults to the layout of the running platform.
-class MereScanDockApp extends StatefulWidget {
-  const MereScanDockApp({super.key, this.dependencies, this.layout});
+class MereScanApp extends StatefulWidget {
+  const MereScanApp({super.key, this.dependencies, this.layout});
 
   final SessionDependencies? dependencies;
   final AppLayout? layout;
 
   @override
-  State<MereScanDockApp> createState() => _MereScanDockAppState();
+  State<MereScanApp> createState() => _MereScanAppState();
 }
 
-class _MereScanDockAppState extends State<MereScanDockApp>
-    with WidgetsBindingObserver {
+class _MereScanAppState extends State<MereScanApp> with WidgetsBindingObserver {
   final _exportKey = GlobalKey();
 
   late final AppLayout _layout =
@@ -98,7 +97,7 @@ class _MereScanDockAppState extends State<MereScanDockApp>
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Mere Scan Dock',
+      title: 'MereScan',
       debugShowCheckedModeBanner: false,
       theme: lightTheme(),
       darkTheme: darkTheme(),

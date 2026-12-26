@@ -18,7 +18,7 @@ Future<ScannedPage> scanOnePage(
   final stamp = (now ?? DateTime.now()).millisecondsSinceEpoch;
   final page = await client.scanPage(
     settings,
-    jobName: 'merescandock-$stamp',
+    jobName: 'merescan-$stamp',
     tempDir: tempDir,
   );
   if (page == null) throw WsdProtocolException('the scanner returned no image');

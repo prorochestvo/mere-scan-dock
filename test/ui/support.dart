@@ -2,13 +2,13 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:merescandock/document/document.dart';
-import 'package:merescandock/trace.dart';
-import 'package:merescandock/ui/address_store.dart';
-import 'package:merescandock/ui/export.dart';
-import 'package:merescandock/ui/scan_session.dart';
-import 'package:merescandock/ui/wakelock.dart';
-import 'package:merescandock/wsd/wsd.dart';
+import 'package:merescan/document/document.dart';
+import 'package:merescan/trace.dart';
+import 'package:merescan/ui/address_store.dart';
+import 'package:merescan/ui/export.dart';
+import 'package:merescan/ui/scan_session.dart';
+import 'package:merescan/ui/wakelock.dart';
+import 'package:merescan/wsd/wsd.dart';
 
 class MemoryStore implements AddressStore {
   MemoryStore([this.value]);

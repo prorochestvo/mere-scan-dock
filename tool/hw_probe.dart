@@ -7,8 +7,8 @@
 // the repository and do not commit it.
 import 'dart:io';
 
-import 'package:merescandock/document/document.dart';
-import 'package:merescandock/wsd/wsd.dart';
+import 'package:merescan/document/document.dart';
+import 'package:merescan/wsd/wsd.dart';
 
 late Directory out;
 late IOSink log;

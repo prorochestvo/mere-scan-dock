@@ -1,8 +1,8 @@
-# mere-scan-dock
+# MereScan
 
-A Flutter app for macOS and iOS that scans documents from network multifunction printers
-over WSD (WS-Scan). It needs no vendor driver, no cloud service, and no server on the local
-network. Printing (through the system AirPrint dialog) is planned after the first release.
+MereScan (repository `mere-scan-dock`) is a Flutter app for macOS and iOS that scans
+documents from network multifunction printers over WSD (WS-Scan). It needs no vendor driver,
+no cloud service, and no server on the local network. Printing (through the system AirPrint dialog) is planned after the first release.
 
 ## Why
 

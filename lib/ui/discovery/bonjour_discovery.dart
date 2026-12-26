@@ -7,9 +7,8 @@ import '../scan_session.dart' show ClientFactory;
 import 'discovery.dart';
 
 const bonjourServiceTypes = <String>['_uscan._tcp', '_uscans._tcp'];
-const bonjourMethodChannelName = 'dev.seilbekskindirov.merescandock/bonjour';
-const bonjourEventChannelName =
-    'dev.seilbekskindirov.merescandock/bonjour/events';
+const bonjourMethodChannelName = 'dev.seilbekskindirov.merescan/bonjour';
+const bonjourEventChannelName = 'dev.seilbekskindirov.merescan/bonjour/events';
 
 /// Bonjour discovery, with HTTP WS-Scan capability validation.
 class BonjourDiscovery implements ScannerDiscovery {

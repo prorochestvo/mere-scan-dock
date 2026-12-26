@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/document/document.dart';
-import 'package:merescandock/ui/page_list.dart';
+import 'package:merescan/document/document.dart';
+import 'package:merescan/ui/page_list.dart';
 
 void main() {
   late Directory dir;

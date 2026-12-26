@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
-import 'package:merescandock/wsd/wsd.dart';
+import 'package:merescan/wsd/wsd.dart';
 
 import 'fake_scanner.dart';
 
@@ -93,7 +93,7 @@ void main() {
         contains(
           '<soap:Body><sca:CreateScanJobRequest><sca:ScanTicket>'
           '<sca:JobDescription><sca:JobName>job-1</sca:JobName>'
-          '<sca:JobOriginatingUserName>Mere Scan Dock'
+          '<sca:JobOriginatingUserName>MereScan'
           '</sca:JobOriginatingUserName></sca:JobDescription>'
           '<sca:DocumentParameters><sca:Format>jfif</sca:Format>'
           '<sca:ImagesToTransfer>1</sca:ImagesToTransfer>'

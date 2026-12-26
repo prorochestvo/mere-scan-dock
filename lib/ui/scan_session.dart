@@ -442,7 +442,7 @@ class ScanSession extends ChangeNotifier {
             );
       final page = await client.scanPage(
         settings,
-        jobName: 'merescandock-${_deps.now().millisecondsSinceEpoch}',
+        jobName: 'merescan-${_deps.now().millisecondsSinceEpoch}',
         tempDir: rawDir,
         onJob: (job) {
           estimator = ProgressEstimator(
@@ -678,7 +678,7 @@ class ScanSession extends ChangeNotifier {
     if (existing != null) return existing;
     // On macOS, path_provider names a Caches subdirectory that may not exist.
     final root = await (await _deps.tempRoot()).create(recursive: true);
-    final created = await root.createTemp('merescandock-');
+    final created = await root.createTemp('merescan-');
     if (_disposed) {
       _deleteQuietly(created);
       throw const _SessionDisposed();

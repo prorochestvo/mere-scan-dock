@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/ui/scan_progress.dart';
+import 'package:merescan/ui/scan_progress.dart';
 
 void main() {
   late DateTime clock;

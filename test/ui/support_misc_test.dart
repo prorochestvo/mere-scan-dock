@@ -1,12 +1,12 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/document/document.dart';
+import 'package:merescan/document/document.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:merescandock/trace.dart';
-import 'package:merescandock/ui/export.dart';
-import 'package:merescandock/ui/messages.dart';
-import 'package:merescandock/wsd/wsd.dart';
+import 'package:merescan/trace.dart';
+import 'package:merescan/ui/export.dart';
+import 'package:merescan/ui/messages.dart';
+import 'package:merescan/wsd/wsd.dart';
 
 void main() {
   group('describeError', () {

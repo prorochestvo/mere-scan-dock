@@ -2,6 +2,6 @@ import 'package:flutter/material.dart';
 
 import 'ui/app.dart';
 
-export 'ui/app.dart' show MereScanDockApp;
+export 'ui/app.dart' show MereScanApp;
 
-void main() => runApp(const MereScanDockApp());
+void main() => runApp(const MereScanApp());

@@ -1,10 +1,10 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/ui/discovery/bonjour_discovery.dart';
-import 'package:merescandock/ui/discovery/discovery.dart';
-import 'package:merescandock/ui/scan_session.dart';
-import 'package:merescandock/wsd/client.dart';
-import 'package:merescandock/wsd/model.dart';
+import 'package:merescan/ui/discovery/bonjour_discovery.dart';
+import 'package:merescan/ui/discovery/discovery.dart';
+import 'package:merescan/ui/scan_session.dart';
+import 'package:merescan/wsd/client.dart';
+import 'package:merescan/wsd/model.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
