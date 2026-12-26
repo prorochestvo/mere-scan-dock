@@ -63,12 +63,14 @@ void main() {
   });
 
   group('ScannersSettingsApp', () {
-    testWidgets('starts the relay client and shows the placeholder', (t) async {
+    testWidgets('starts the relay client and shows its loading state', (
+      t,
+    ) async {
       final link = _RecordingLink();
       final client = SettingsRelayClient(link);
       addTearDown(client.dispose);
       await t.pumpWidget(ScannersSettingsApp(client: client));
-      expect(find.byKey(const Key('settings-placeholder')), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(link.calls, ['ready']);
     });
   });
