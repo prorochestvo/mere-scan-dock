@@ -20,6 +20,10 @@ class FakeScanner {
   final bool secure;
   final requests = <String>[];
 
+  /// Answers a request for the operation (for example `CancelJob`) with
+  /// `303 See Other` to the given location, before any other handling.
+  final redirects = <String, Uri>{};
+
   /// Returns a SOAP fault for CreateScanJob when set.
   String? createFaultSubcode;
   int createFaultStatus = 400;
@@ -132,6 +136,14 @@ class FakeScanner {
     try {
       if (responseDelay > Duration.zero) {
         await Future<void>.delayed(responseDelay);
+      }
+      for (final MapEntry(key: op, value: to) in redirects.entries) {
+        if (body.contains('${op}Request')) {
+          res.statusCode = HttpStatus.seeOther;
+          res.headers.set(HttpHeaders.locationHeader, to.toString());
+          await res.close();
+          return;
+        }
       }
       if (body.contains('GetScannerElementsRequest') &&
           elementsFaultSubcode != null) {

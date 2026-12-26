@@ -41,6 +41,32 @@ class MemoryStorage implements ScannerSnapshotStorage {
   }
 }
 
+class BlockableStorage extends MemoryStorage {
+  BlockableStorage([super.text]);
+  Completer<void>? _writeGate;
+  Completer<void>? _writeStarted;
+
+  void blockNextWrite() {
+    _writeGate = Completer<void>();
+    _writeStarted = Completer<void>();
+  }
+
+  Future<void> get writeStarted => _writeStarted!.future;
+
+  void releaseWrite() => _writeGate!.complete();
+
+  @override
+  Future<void> write(String snapshot) async {
+    final gate = _writeGate;
+    if (gate != null) {
+      _writeStarted!.complete();
+      await gate.future;
+      _writeGate = null;
+    }
+    await super.write(snapshot);
+  }
+}
+
 /// Keeps the exported PDF bytes in memory.
 class CapturingExporter implements DocumentExporter {
   Uint8List? bytes;

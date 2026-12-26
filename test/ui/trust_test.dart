@@ -30,6 +30,44 @@ class _ChallengeClient extends WsdClient {
   }
 }
 
+class _GatedPinClient extends _ChallengeClient {
+  _GatedPinClient(
+    super.endpoint,
+    super.pin,
+    this.started,
+    this.release,
+    this.completed,
+  );
+  final Completer<void> started;
+  final Completer<void> release;
+  final Completer<void> completed;
+
+  @override
+  Future<ScannerCapabilities> getScannerElements() async {
+    if (pin == _digestA && !release.isCompleted) {
+      if (!started.isCompleted) started.complete();
+      await release.future;
+    }
+    final caps = await super.getScannerElements();
+    if (pin == _digestA && !completed.isCompleted) completed.complete();
+    return caps;
+  }
+}
+
+class _PendingCapabilitiesClient extends WsdClient {
+  _PendingCapabilitiesClient(super.endpoint, this.started, this.release)
+    : super(busyRetryDelays: const []);
+  final Completer<void> started;
+  final Completer<void> release;
+
+  @override
+  Future<ScannerCapabilities> getScannerElements() async {
+    started.complete();
+    await release.future;
+    return super.getScannerElements();
+  }
+}
+
 class _ScanChallengeClient extends WsdClient {
   _ScanChallengeClient(super.endpoint, this.failScan)
     : super(busyRetryDelays: const []);
@@ -146,6 +184,57 @@ void main() {
   });
 
   group('ScanSession trust', () {
+    test('a pin commit queued behind selection is stale', () async {
+      final storage = BlockableStorage();
+      final retryStarted = Completer<void>();
+      final releaseRetry = Completer<void>();
+      final retryCompleted = Completer<void>();
+      final bStarted = Completer<void>();
+      final releaseB = Completer<void>();
+      final prompt = Completer<TrustRequest>();
+      final h = SessionHarness(
+        root,
+        storage: storage,
+        clientFactory: (e, t, {pin}) => e.port == fake.endpoint.port
+            ? _GatedPinClient(
+                e,
+                pin,
+                retryStarted,
+                releaseRetry,
+                retryCompleted,
+              )
+            : _PendingCapabilitiesClient(e, bStarted, releaseB),
+      );
+      addTearDown(h.session.dispose);
+      h.controller.addListener(() {
+        final request = h.controller.trustRequest;
+        if (request != null && !prompt.isCompleted) prompt.complete(request);
+      });
+      final connecting = h.connect(address());
+      final request = await prompt.future;
+      final other = await h.controller.add('192.0.2.20:3911');
+      request.approve();
+      await retryStarted.future;
+      storage.blockNextWrite();
+      final selection = h.controller.select(other.id);
+      await storage.writeStarted;
+      releaseRetry.complete();
+      await retryCompleted.future;
+      for (var i = 0; i < 8; i++) {
+        await Future<void>.value();
+      }
+      expect(h.controller.selected?.id, isNot(other.id));
+      expect(h.session.phase, SessionPhase.connecting);
+      storage.releaseWrite();
+      await selection;
+      await bStarted.future;
+      await connecting;
+      expect(h.session.phase, SessionPhase.connecting);
+      expect(h.session.capabilities, isNull);
+      expect(h.controller.scanners.first.trustedCertificateSha256, isNull);
+      releaseB.complete();
+    });
+
     test('approval commits the pin before ready', () async {
       final prompt = Completer<TrustRequest>();
       final h = SessionHarness(
@@ -206,12 +295,15 @@ void main() {
         await h.connect(address());
         await h.session.scanNextPage();
         expect(h.session.pageCount, 1);
+        await h.session.preview();
+        expect(h.session.previewPage, isNotNull);
         failScan = true;
         await h.session.scanNextPage();
         expect(h.session.phase, SessionPhase.disconnected);
         expect(h.session.pageCount, 1);
         expect(h.session.statusIsError, isTrue);
         expect(h.session.capabilities, isNull);
+        expect(h.session.previewPage, isNull);
         await h.session.exportPdf();
         expect(h.captured.bytes, isNotNull);
         h.session.newDocument();

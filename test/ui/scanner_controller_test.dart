@@ -212,6 +212,43 @@ void main() {
   });
 
   group('selection', () {
+    test(
+      'selection write blocks a scan until the new selection connects',
+      () async {
+        final storage = BlockableStorage();
+        final h = harness(storage: storage);
+        await h.connect(a());
+        await h.controller.add(b());
+        final second = h.controller.scanners.last.id;
+        storage.blockNextWrite();
+        final selection = h.controller.select(second);
+        await storage.writeStarted;
+        await h.session.scanNextPage();
+        expect(fakeA.requestsFor('CreateScanJob'), isEmpty);
+        expect(h.session.phase, SessionPhase.ready);
+        storage.releaseWrite();
+        await selection;
+        await h.session.connect();
+        expect(h.session.address, b());
+        expect(h.session.phase, SessionPhase.ready);
+      },
+    );
+
+    test('selected removal write blocks a scan', () async {
+      final storage = BlockableStorage();
+      final h = harness(storage: storage);
+      await h.connect(a());
+      await h.controller.add(b());
+      final selected = h.controller.selectedScannerId!;
+      storage.blockNextWrite();
+      final removal = h.controller.remove(selected);
+      await storage.writeStarted;
+      await h.session.scanNextPage();
+      expect(fakeA.requestsFor('CreateScanJob'), isEmpty);
+      storage.releaseWrite();
+      await removal;
+    });
+
     test('a new selection closes the old client, clears the preview and '
         'connects to the new scanner', () async {
       final h = harness();

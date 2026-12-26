@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,6 +55,36 @@ class _FailingScan extends WsdClient {
   }) => throw UnknownJobOutcome(
     ScanTransportFailure(const SocketException('reset')),
   );
+}
+
+class _CertificateScanFailure extends WsdClient {
+  _CertificateScanFailure(super.endpoint, this.failScan)
+    : super(busyRetryDelays: const []);
+  final bool Function() failScan;
+
+  @override
+  Future<ScannedPage?> scanPage(
+    ScanSettings settings, {
+    required String jobName,
+    required Directory tempDir,
+    void Function(ScanJob job)? onJob,
+    void Function(int receivedBytes)? onProgress,
+  }) {
+    if (failScan()) {
+      throw CertificateUntrusted(
+        host: endpoint.host,
+        port: endpoint.port,
+        observedDigest: List.filled(64, 'b').join(),
+      );
+    }
+    return super.scanPage(
+      settings,
+      jobName: jobName,
+      tempDir: tempDir,
+      onJob: onJob,
+      onProgress: onProgress,
+    );
+  }
 }
 
 /// Runs [body], then lets the HTTP keep-alive timer of the fake scanner end.
@@ -172,6 +203,54 @@ void main() {
     await scanPage(t, 1);
     expect(find.byKey(const Key('viewer-preview')), findsNothing);
     expect(find.byKey(const Key('viewer-page')), findsOneWidget);
+  });
+
+  screenTest('disconnected documents stay editable and exportable', (t) async {
+    var failScan = false;
+    h.session.dispose();
+    h = SessionHarness(
+      root,
+      exporter: exporter,
+      clientFactory: (e, trace, {pin}) =>
+          _CertificateScanFailure(e, () => failScan),
+    );
+    await pumpScreen(t);
+    await connect(t);
+    unawaited(h.session.scanNextPage());
+    await until(
+      t,
+      () => h.session.pageCount == 1 && h.session.phase == SessionPhase.ready,
+    );
+    failScan = true;
+    unawaited(h.session.scanNextPage());
+    await until(t, () => h.session.phase == SessionPhase.disconnected);
+    await t.pump();
+    expect(find.byKey(const ValueKey('page-thumb-1')), findsOneWidget);
+    expect(
+      t.widget<TextButton>(find.byKey(const Key('new-document'))).onPressed,
+      isNotNull,
+    );
+    expect(
+      t
+          .getSemantics(find.byKey(const Key('export-button')))
+          .flagsCollection
+          .isEnabled,
+      ui.Tristate.isTrue,
+    );
+    expect(
+      t
+          .getSemantics(find.byKey(const Key('scan-button')))
+          .flagsCollection
+          .isEnabled,
+      ui.Tristate.isFalse,
+    );
+    expect(
+      t
+          .getSemantics(find.byKey(const Key('preview-button')))
+          .flagsCollection
+          .isEnabled,
+      ui.Tristate.isFalse,
+    );
   });
 
   screenTest('scan, select, remove and the page badge', (t) async {

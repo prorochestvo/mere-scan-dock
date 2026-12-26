@@ -249,6 +249,90 @@ void main() {
     });
   });
 
+  group('certificate chain', () {
+    // The scanner sends [leaf, intermediate]. The digest that the client
+    // observes and pins must be the leaf digest, not the digest of a CA.
+    Future<void> serveChain() async {
+      server = await FakeScanner.start(
+        tls: SecurityContext(withTrustedRoots: false)
+          ..useCertificateChain('$_fixtures/chain_leaf.pem')
+          ..usePrivateKey('$_fixtures/chain_leaf.key'),
+      );
+    }
+
+    test('the observed digest is the leaf digest', () async {
+      await serveChain();
+      final c = client();
+      addTearDown(c.close);
+      await expectLater(
+        c.getScannerElements(),
+        throwsA(
+          isA<CertificateUntrusted>().having(
+            (e) => e.observedDigest,
+            'digest',
+            _digest('chain_leaf_only'),
+          ),
+        ),
+      );
+      expect(scannerOf().requests, isEmpty);
+    });
+
+    test('a pin on the leaf digest connects through the chain', () async {
+      await serveChain();
+      final c = client(pin: _digest('chain_leaf_only'));
+      addTearDown(c.close);
+      expect(await c.getScannerElements(), isNotNull);
+    });
+  });
+
+  group('redirects', () {
+    test(
+      'a redirect from HTTPS to HTTP is an error and is not followed',
+      () async {
+        final plain = await FakeScanner.start();
+        addTearDown(plain.close);
+        await serve('selfsigned_a');
+        scannerOf().redirects['GetScannerElements'] = plain.endpoint;
+        final c = client(pin: _digest('selfsigned_a'));
+        addTearDown(c.close);
+        await expectLater(
+          c.getScannerElements(),
+          throwsA(isA<WsdProtocolException>()),
+        );
+        expect(plain.requests, isEmpty);
+      },
+    );
+
+    test('CancelJob does not follow a redirect from HTTPS to HTTP', () async {
+      final plain = await FakeScanner.start();
+      addTearDown(plain.close);
+      await serve('selfsigned_a');
+      scannerOf().redirects['CancelJob'] = plain.endpoint;
+      scannerOf().stallAt = 1000;
+      final c = client(pin: _digest('selfsigned_a'));
+      addTearDown(c.close);
+      final tmp = Directory.systemTemp.createTempSync('tls_cancel_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final scan = c.scanPage(
+        const ScanSettings(
+          format: 'jfif',
+          colorMode: 'Grayscale8',
+          resolution: 100,
+          width: 850,
+          height: 1100,
+        ),
+        jobName: 'x',
+        tempDir: tmp,
+      );
+      final outcome = expectLater(scan, throwsA(isA<ScanCancelled>()));
+      await scannerOf().stalled.future;
+      await c.cancel();
+      await outcome;
+      expect(plain.requests, isEmpty);
+      expect(traces.join('\n'), contains('status=303'));
+    });
+  });
+
   group('failures without a certificate', () {
     test('a closed port stays a transport failure', () async {
       await serve('selfsigned_a');

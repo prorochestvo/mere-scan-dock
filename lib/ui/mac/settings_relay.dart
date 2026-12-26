@@ -148,6 +148,7 @@ class SettingsRelayHost {
   void _closed() {
     if (!_open) return;
     _open = false;
+    _scan.releaseOwner(_owner);
     _controller.cancelTrustRequests(_owner);
     _controller.dismissScanners();
     _lastContent = null;
@@ -283,6 +284,7 @@ class SettingsRelayHost {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _scan.releaseOwner(_owner);
     _controller.cancelTrustRequests(_owner);
     _controller.removeListener(_onChanged);
     _scan.removeListener(_onChanged);

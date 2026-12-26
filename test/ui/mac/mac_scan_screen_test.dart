@@ -13,9 +13,40 @@ import 'package:merescan/ui/widgets/error_card.dart';
 import 'package:merescan/ui/widgets/page_viewer.dart';
 import 'package:merescan/ui/widgets/progress_view.dart';
 import 'package:merescan/ui/widgets/scanner_chip.dart';
+import 'package:merescan/wsd/wsd.dart';
 
 import '../../wsd/fake_scanner.dart';
 import '../support.dart';
+
+class _MacScanChallenge extends WsdClient {
+  _MacScanChallenge(super.endpoint, this.failScan)
+    : super(busyRetryDelays: const []);
+  final bool Function() failScan;
+
+  @override
+  Future<ScannedPage?> scanPage(
+    ScanSettings settings, {
+    required String jobName,
+    required Directory tempDir,
+    void Function(ScanJob job)? onJob,
+    void Function(int receivedBytes)? onProgress,
+  }) {
+    if (failScan()) {
+      throw CertificateUntrusted(
+        host: endpoint.host,
+        port: endpoint.port,
+        observedDigest: List.filled(64, 'b').join(),
+      );
+    }
+    return super.scanPage(
+      settings,
+      jobName: jobName,
+      tempDir: tempDir,
+      onJob: onJob,
+      onProgress: onProgress,
+    );
+  }
+}
 
 /// Records what the session hands to the exporter.
 class RecordingExporter implements DocumentExporter {
@@ -308,6 +339,64 @@ void main() {
     await t.pump();
     expect(find.byKey(const Key('previewPanel')), findsNothing);
     expect(find.text('Page 1 of 1'), findsOneWidget);
+  });
+
+  screenTest('certificate failure clears a preview without a screen error', (
+    t,
+  ) async {
+    var failScan = false;
+    s.dispose();
+    h = SessionHarness(
+      root,
+      exporter: exporter,
+      clientFactory: (e, trace, {pin}) => _MacScanChallenge(e, () => failScan),
+    );
+    s = h.session;
+    await pumpScreen(t);
+    await connect(t);
+    await t.tap(find.byKey(const Key('preview')));
+    await until(t, () => s.previewPage != null);
+    failScan = true;
+    unawaited(s.scanNextPage());
+    await until(t, () => s.phase == SessionPhase.disconnected);
+    await t.pump();
+    expect(t.takeException(), isNull);
+    expect(s.previewPage, isNull);
+  });
+
+  screenTest('disconnected documents stay editable and exportable', (t) async {
+    var failScan = false;
+    s.dispose();
+    h = SessionHarness(
+      root,
+      exporter: exporter,
+      clientFactory: (e, trace, {pin}) => _MacScanChallenge(e, () => failScan),
+    );
+    s = h.session;
+    await pumpScreen(t);
+    await connect(t);
+    await scanPages(t, 1);
+    failScan = true;
+    unawaited(s.scanNextPage());
+    await until(t, () => s.phase == SessionPhase.disconnected);
+    await t.pump();
+    expect(find.byKey(const ValueKey('page-thumb-1')), findsOneWidget);
+    expect(
+      t.widget<OutlinedButton>(find.byKey(const Key('saveAs'))).onPressed,
+      isNotNull,
+    );
+    expect(
+      t.widget<OutlinedButton>(find.byKey(const Key('newDocument'))).onPressed,
+      isNotNull,
+    );
+    expect(
+      t.widget<FilledButton>(find.byKey(const Key('scan'))).onPressed,
+      isNull,
+    );
+    expect(
+      t.widget<OutlinedButton>(find.byKey(const Key('preview'))).onPressed,
+      isNull,
+    );
   });
 
   screenTest('Cancel and the progress bar show while scanning', (t) async {
