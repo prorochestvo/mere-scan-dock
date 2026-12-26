@@ -278,7 +278,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
               errorMaxLines: 3,
             ),
             onSubmitted: (v) {
-              if (canConnect) _s.connect(v);
+              if (canConnect) _s.connectAddress(v);
             },
           ),
           if (connected && !_s.canDisconnect && _s.pageCount > 0) ...[
@@ -301,7 +301,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 : FilledButton(
                     key: const Key('connect'),
                     onPressed: canConnect
-                        ? () => _s.connect(widget.address.text)
+                        ? () => _s.connectAddress(widget.address.text)
                         : null,
                     child: const Text('Connect'),
                   ),

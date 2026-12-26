@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:merescan/ui/app.dart';
+import 'package:merescan/ui/scanner_controller.dart';
 
 import '../wsd/fake_scanner.dart';
 import 'support.dart';
@@ -18,11 +19,7 @@ void main() {
     fake = await FakeScanner.start();
     root = await Directory.systemTemp.createTemp('ui-test-');
     exporter = CapturingExporter();
-    h = SessionHarness(
-      root,
-      store: MemoryStore('192.0.2.10'),
-      exporter: exporter,
-    );
+    h = SessionHarness(root, exporter: exporter);
   });
 
   tearDown(() async {
@@ -47,14 +44,25 @@ void main() {
   void appTest(
     String name,
     AppLayout layout,
-    Future<void> Function(WidgetTester t) body,
-  ) => testWidgets('$name (${layout.name})', (t) async {
+    Future<void> Function(WidgetTester t) body, {
+    String? remembered,
+  }) => testWidgets('$name (${layout.name})', (t) async {
+    h.session.dispose();
+    h = SessionHarness(
+      root,
+      store: MemoryStore(remembered),
+      exporter: exporter,
+    );
+    final controller = ScannerController(storage: h.storage, legacy: h.store);
+    addTearDown(controller.dispose);
     t.view.physicalSize = layout == AppLayout.mac
         ? const Size(1180, 740)
         : const Size(390, 844);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    await t.pumpWidget(MereScanApp(dependencies: h.deps, layout: layout));
+    await t.pumpWidget(
+      MereScanApp(dependencies: h.deps, layout: layout, controller: controller),
+    );
     await t.pump();
     await t.pump();
     await body(t);
@@ -75,13 +83,13 @@ void main() {
 
   appTest('shows the remembered address', AppLayout.mac, (t) async {
     await until(t, () => addressText(t) == '192.0.2.10');
-  });
+  }, remembered: '192.0.2.10');
 
   appTest('shows the remembered address', AppLayout.ios, (t) async {
     await t.tap(find.byKey(const Key('settings-button')));
     await t.pumpAndSettle();
     await until(t, () => addressText(t) == '192.0.2.10');
-  });
+  }, remembered: '192.0.2.10');
 
   appTest('two pages then Save As builds a two-page PDF', AppLayout.mac, (
     t,

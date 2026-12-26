@@ -118,13 +118,21 @@ class _MacScanScreenState extends State<MacScanScreen> {
     super.initState();
     _docName.text = _s.documentName;
     _s.addListener(_syncName);
-    _s.restoreAddress().then((_) {
-      if (mounted && _address.text.isEmpty) _address.text = _s.address;
-    });
+    _s.addListener(_fillAddress);
+    _fillAddress();
+  }
+
+  /// Shows the selected scanner address once, when the field is still empty.
+  void _fillAddress() {
+    if (_address.text.isEmpty && _s.address.isNotEmpty) {
+      _address.text = _s.address;
+      _s.removeListener(_fillAddress);
+    }
   }
 
   @override
   void dispose() {
+    _s.removeListener(_fillAddress);
     _s.removeListener(_syncName);
     _address.dispose();
     _docName.dispose();
@@ -433,9 +441,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
               message: _s.status,
               onDismiss: () =>
                   setState(() => _dismissedError = _s.statusSerial),
-              onRetry: _s.canRetry
-                  ? () => _s.retry(address: _address.text)
-                  : null,
+              onRetry: _s.canRetry ? () => _s.retry() : null,
             ),
           ),
         Expanded(child: content),
@@ -619,7 +625,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
                       ),
                     ),
                     onSubmitted: (v) {
-                      if (canConnect) _s.connect(v);
+                      if (canConnect) _s.connectAddress(v);
                     },
                   ),
                 ),
@@ -633,7 +639,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
                     : OutlinedButton(
                         key: const Key('connect'),
                         onPressed: canConnect
-                            ? () => _s.connect(_address.text)
+                            ? () => _s.connectAddress(_address.text)
                             : null,
                         child: const Text('Connect'),
                       ),

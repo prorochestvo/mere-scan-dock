@@ -62,13 +62,21 @@ class _IosScanScreenState extends State<IosScanScreen> {
   @override
   void initState() {
     super.initState();
-    _s.restoreAddress().then((_) {
-      if (mounted && _address.text.isEmpty) _address.text = _s.address;
-    });
+    _s.addListener(_fillAddress);
+    _fillAddress();
+  }
+
+  /// Shows the selected scanner address once, when the field is still empty.
+  void _fillAddress() {
+    if (_address.text.isEmpty && _s.address.isNotEmpty) {
+      _address.text = _s.address;
+      _s.removeListener(_fillAddress);
+    }
   }
 
   @override
   void dispose() {
+    _s.removeListener(_fillAddress);
     _address.dispose();
     super.dispose();
   }
@@ -249,9 +257,7 @@ class _IosScanScreenState extends State<IosScanScreen> {
             : 'Something went wrong',
         message: _s.status,
         onDismiss: () => setState(() => _dismissed = _s.statusSerial),
-        onRetry: _s.canRetry
-            ? () => unawaited(_s.retry(address: _address.text))
-            : null,
+        onRetry: _s.canRetry ? () => unawaited(_s.retry()) : null,
         onOpenSettings: denied ? () => unawaited(_openSettings()) : null,
       ),
     );

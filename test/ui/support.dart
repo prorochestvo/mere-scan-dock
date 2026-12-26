@@ -7,6 +7,8 @@ import 'package:merescan/trace.dart';
 import 'package:merescan/ui/address_store.dart';
 import 'package:merescan/ui/export.dart';
 import 'package:merescan/ui/scan_session.dart';
+import 'package:merescan/ui/scanner_controller.dart';
+import 'package:merescan/ui/scanner_store.dart';
 import 'package:merescan/ui/wakelock.dart';
 import 'package:merescan/wsd/wsd.dart';
 
@@ -19,6 +21,23 @@ class MemoryStore implements AddressStore {
 
   @override
   Future<void> save(String address) async => value = address;
+}
+
+class MemoryStorage implements ScannerSnapshotStorage {
+  MemoryStorage([this.text]);
+  String? text;
+  bool failWrite = false;
+  int writes = 0;
+
+  @override
+  Future<String?> read() async => text;
+
+  @override
+  Future<void> write(String snapshot) async {
+    if (failWrite) throw StateError('disk full');
+    writes++;
+    text = snapshot;
+  }
 }
 
 /// Keeps the exported PDF bytes in memory.
@@ -71,6 +90,7 @@ class SessionHarness {
   SessionHarness(
     this.root, {
     MemoryStore? store,
+    MemoryStorage? storage,
     DocumentExporter? exporter,
     ClientFactory? clientFactory,
     Future<Directory> Function()? tempRoot,
@@ -79,10 +99,10 @@ class SessionHarness {
     FakeWakelock? wakelock,
     DateTime Function()? now,
   }) : store = store ?? MemoryStore(),
+       storage = storage ?? MemoryStorage(),
        wakelock = wakelock ?? FakeWakelock(),
        exporter = exporter ?? CapturingExporter() {
     deps = SessionDependencies(
-      store: this.store,
       exporter: this.exporter,
       clientFactory:
           clientFactory ??
@@ -93,16 +113,27 @@ class SessionHarness {
       wakelock: this.wakelock,
       now: now,
     );
-    session = ScanSession(deps);
+    controller = ScannerController(
+      storage: this.storage,
+      legacy: this.store,
+      newId: () => 'scanner-${++_ids}',
+    );
+    session = ScanSession(deps, controller);
   }
 
   final Directory root;
   final MemoryStore store;
+  final MemoryStorage storage;
+  int _ids = 0;
+  late final ScannerController controller;
   final DocumentExporter exporter;
   final FakeWakelock wakelock;
   CapturingExporter get captured => exporter as CapturingExporter;
   late final SessionDependencies deps;
   late final ScanSession session;
+
+  /// Saves [address], selects it and waits for the connection attempt.
+  Future<void> connect(String address) => session.connectAddress(address);
 
   /// Files that remain under the temporary root.
   List<FileSystemEntity> leftovers() => root.listSync(recursive: true);

@@ -3,11 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import 'address_store.dart';
 import 'export.dart';
 import 'ios/ios_scan_screen.dart';
 import 'mac/mac_scan_screen.dart';
 import 'scan_session.dart';
+import 'scanner_controller.dart';
 import 'theme.dart';
 
 /// The screen layout of the app.
@@ -49,9 +49,18 @@ Rect? globalRectOf(GlobalKey key) {
 /// The application. [dependencies] default to the platform parts and
 /// [layout] defaults to the layout of the running platform.
 class MereScanApp extends StatefulWidget {
-  const MereScanApp({super.key, this.dependencies, this.layout});
+  const MereScanApp({
+    super.key,
+    this.dependencies,
+    this.layout,
+    this.controller,
+  });
 
   final SessionDependencies? dependencies;
+
+  /// The saved scanners. The app creates one on the platform storage when
+  /// absent, and disposes only the one it created.
+  final ScannerController? controller;
   final AppLayout? layout;
 
   @override
@@ -64,20 +73,35 @@ class _MereScanAppState extends State<MereScanApp> with WidgetsBindingObserver {
   late final AppLayout _layout =
       widget.layout ?? (Platform.isIOS ? AppLayout.ios : AppLayout.mac);
 
+  late final ScannerController _controller =
+      widget.controller ?? ScannerController();
+
   late final ScanSession _session = ScanSession(
     widget.dependencies ??
         SessionDependencies(
-          store: PreferencesAddressStore(),
           exporter: Platform.isIOS
               ? ShareSheetExporter(origin: () => globalRectOf(_exportKey))
               : SaveDialogExporter(),
         ),
+    _controller,
   );
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_startScanners());
+  }
+
+  /// Loads the saved scanners once, connects to the selection, and asks for
+  /// the Scanners surface after the first frame when none is saved.
+  Future<void> _startScanners() async {
+    await _controller.start();
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _controller.requestScannersIfEmpty();
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   @override
@@ -91,6 +115,7 @@ class _MereScanAppState extends State<MereScanApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _session.dispose();
+    if (widget.controller == null) _controller.dispose();
     super.dispose();
   }
 

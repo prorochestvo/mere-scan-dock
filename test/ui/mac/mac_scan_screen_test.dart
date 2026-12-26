@@ -47,11 +47,7 @@ void main() {
     fake = await FakeScanner.start();
     root = await Directory.systemTemp.createTemp('mac-ui-test-');
     exporter = RecordingExporter();
-    h = SessionHarness(
-      root,
-      store: MemoryStore('192.0.2.10'),
-      exporter: exporter,
-    );
+    h = SessionHarness(root, exporter: exporter);
     s = h.session;
   });
 
@@ -153,6 +149,13 @@ void main() {
 
   screenTest('toolbar tooltips name the shortcuts; only Scan Page is '
       'filled', (t) async {
+    h = SessionHarness(
+      root,
+      store: MemoryStore('192.0.2.10'),
+      exporter: exporter,
+    );
+    s = h.session;
+    await t.runAsync(h.controller.start);
     await pumpScreen(t);
     expect(find.text('⌘R'), findsNothing);
     for (final m in ['Preview (⌘R)', 'Scan Page (⌘↩)', 'Save As… (⌘S)']) {
@@ -171,7 +174,7 @@ void main() {
     expect(find.text('Recent: 192.0.2.10'), findsOneWidget);
     expect(
       t.widget<ScannerChip>(find.byType(ScannerChip)).state,
-      ScannerState.notConnected,
+      ScannerState.connecting,
     );
     // Not connected: nothing to scan or save.
     expect(
@@ -363,7 +366,7 @@ void main() {
     await t.enterText(find.byKey(const Key('address')), '127.0.0.1:1');
     await t.pump();
     await t.tap(find.byKey(const Key('connect')));
-    await until(t, () => s.phase == SessionPhase.disconnected);
+    await until(t, () => s.statusIsError);
     await t.pump();
     expect(find.byType(ErrorCard), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
@@ -375,8 +378,12 @@ void main() {
     await t.pump();
     expect(find.byType(ErrorCard), findsNothing);
     // The same error again shows a new card.
+    final serial = s.statusSerial;
     await t.tap(find.byKey(const Key('connect')));
-    await until(t, () => s.phase == SessionPhase.disconnected);
+    await until(
+      t,
+      () => s.statusSerial > serial + 1 && s.phase == SessionPhase.disconnected,
+    );
     await t.pump();
     expect(find.byType(ErrorCard), findsOneWidget);
   });
