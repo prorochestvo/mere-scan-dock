@@ -76,6 +76,10 @@ String _describeFailure(ScanFailure failure) {
     ScanTimeout(:final which) =>
       'The scanner did not answer in time ($which). Check the scanner and '
           'the network.',
+    CertificateUntrusted() =>
+      'The scanner certificate is not trusted yet. The scan did not start.',
+    CertificateChanged() =>
+      'The scanner certificate has changed. The scan did not start.',
     ScanTransportFailure() =>
       'Cannot reach the scanner. Check the address, the network, and that '
           'the scanner is on.',
