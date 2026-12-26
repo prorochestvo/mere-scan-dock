@@ -11,4 +11,13 @@ PRODUCT_NAME = MereScan
 PRODUCT_BUNDLE_IDENTIFIER = dev.seilbekskindirov.merescan
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 dev.seilbekskindirov. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 Seilbek. All rights reserved.
+
+// Runner Release signing. The defaults sign automatically with the team below.
+// A release job writes Signing.xcconfig (not committed) to switch to manual
+// distribution signing. Use the [config=Release] condition there so the override wins.
+DEVELOPMENT_TEAM[config=Release] = Y8HF6LL748
+CODE_SIGN_STYLE[config=Release] = Automatic
+PROVISIONING_PROFILE_SPECIFIER[config=Release] =
+
+#include? "Signing.xcconfig"
