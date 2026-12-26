@@ -38,7 +38,7 @@ void main() {
   String a() => '127.0.0.1:${fakeA.endpoint.port}';
   String b() => '127.0.0.1:${fakeB.endpoint.port}';
 
-  ClientFactory recording() => (e, t) {
+  ClientFactory recording() => (e, t, {pin}) {
     endpoints.add(e);
     final client = WsdClient(e, trace: t, busyRetryDelays: const []);
     clients.add(client);
@@ -291,7 +291,7 @@ void main() {
         'the same scanner', () async {
       var calls = 0;
       final h = harness(
-        clientFactory: (e, t) {
+        clientFactory: (e, t, {pin}) {
           endpoints.add(e);
           return ++calls == 1
               ? _Denied(e)
@@ -377,7 +377,7 @@ void main() {
         'one', () async {
       final rows = <Uri>[];
       final h = harness(
-        rowClientFactory: (e, t) {
+        rowClientFactory: (e, t, {pin}) {
           rows.add(e);
           return WsdClient(e, trace: t, busyRetryDelays: const []);
         },
@@ -436,7 +436,7 @@ void main() {
       await fakeB.close();
       var online = false;
       final h = harness(
-        rowClientFactory: (e, t) => online
+        rowClientFactory: (e, t, {pin}) => online
             ? _Named(e, 'Hall Scanner')
             : WsdClient(e, trace: t, busyRetryDelays: const []),
       );
@@ -457,7 +457,9 @@ void main() {
     });
 
     test('a successful connection records the found name', () async {
-      final h = harness(clientFactory: (e, t) => _Named(e, 'Desk Scanner'));
+      final h = harness(
+        clientFactory: (e, t, {pin}) => _Named(e, 'Desk Scanner'),
+      );
       await h.connect(a());
       await settle();
       expect(h.controller.selected?.foundName, 'Desk Scanner');
@@ -467,7 +469,7 @@ void main() {
         'job', () async {
       final clients = <_Tls>[];
       final h = harness(
-        rowClientFactory: (e, t) {
+        rowClientFactory: (e, t, {pin}) {
           final c = _Tls(e);
           clients.add(c);
           return c;
@@ -486,7 +488,7 @@ void main() {
 
     test('a check is bounded by the timeout', () async {
       final h = harness(
-        rowClientFactory: (e, t) => _Hung(e),
+        rowClientFactory: (e, t, {pin}) => _Hung(e),
         rowTimeout: const Duration(milliseconds: 30),
       );
       await h.connect(a());
@@ -519,7 +521,7 @@ void main() {
       );
       final h = harness(
         storage: storage,
-        rowClientFactory: (e, t) => _Named(e, 'Found'),
+        rowClientFactory: (e, t, {pin}) => _Named(e, 'Found'),
       );
       await h.controller.start();
       h.controller.checkSavedScanners();
@@ -532,7 +534,9 @@ void main() {
 
     test('a result after removal is ignored', () async {
       final gate = Completer<void>();
-      final h = harness(rowClientFactory: (e, t) => _Gated(e, gate.future));
+      final h = harness(
+        rowClientFactory: (e, t, {pin}) => _Gated(e, gate.future),
+      );
       await h.connect(a());
       await h.controller.add(b());
       final id = h.controller.scanners.last.id;
@@ -546,7 +550,9 @@ void main() {
 
     test('a result after the scanner became selected is ignored', () async {
       final gate = Completer<void>();
-      final h = harness(rowClientFactory: (e, t) => _Gated(e, gate.future));
+      final h = harness(
+        rowClientFactory: (e, t, {pin}) => _Gated(e, gate.future),
+      );
       await h.connect(a());
       await h.controller.add(b());
       final id = h.controller.scanners.last.id;
@@ -560,7 +566,7 @@ void main() {
     test('a superseded check is ignored', () async {
       final gates = <Completer<void>>[];
       final h = harness(
-        rowClientFactory: (e, t) {
+        rowClientFactory: (e, t, {pin}) {
           final g = Completer<void>();
           gates.add(g);
           return _Gated(e, g.future, fail: gates.length == 1);
@@ -581,7 +587,9 @@ void main() {
 
     test('a result after disposal is ignored', () async {
       final gate = Completer<void>();
-      final h = harness(rowClientFactory: (e, t) => _Gated(e, gate.future));
+      final h = harness(
+        rowClientFactory: (e, t, {pin}) => _Gated(e, gate.future),
+      );
       await h.connect(a());
       await h.controller.add(b());
       var notified = 0;

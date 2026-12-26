@@ -23,7 +23,7 @@ SocketException _socket(int code) => SocketException(
 /// A factory whose first client fails its first request with [error].
 ClientFactory _failFirst(Object error) {
   var made = 0;
-  return (e, t) => FlakyClient(e, error, failures: made++ == 0 ? 1 : 0);
+  return (e, t, {pin}) => FlakyClient(e, error, failures: made++ == 0 ? 1 : 0);
 }
 
 /// A client that fails the first [failures] requests with [error].
@@ -154,7 +154,7 @@ void main() {
       FlakyClient? client;
       final h = SessionHarness(
         root,
-        clientFactory: (e, t) => client = FlakyClient(
+        clientFactory: (e, t, {pin}) => client = FlakyClient(
           e,
           _socket(65),
           failures: 0,
@@ -187,7 +187,7 @@ void main() {
       FlakyClient? client;
       final h = SessionHarness(
         root,
-        clientFactory: (e, t) =>
+        clientFactory: (e, t, {pin}) =>
             client = FlakyClient(e, _socket(51), failures: 0),
       );
       addTearDown(h.session.dispose);

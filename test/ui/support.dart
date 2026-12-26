@@ -110,7 +110,7 @@ class SessionHarness {
       exporter: this.exporter,
       clientFactory:
           clientFactory ??
-          (e, t) => WsdClient(e, trace: t, busyRetryDelays: const []),
+          (e, t, {pin}) => WsdClient(e, trace: t, busyRetryDelays: const []),
       tempRoot: tempRoot ?? () async => root,
       openTrace: openTrace ?? () async => null,
       pageProcessor: pageProcessor,
@@ -123,7 +123,7 @@ class SessionHarness {
       newId: () => 'scanner-${++_ids}',
       rowClientFactory:
           rowClientFactory ??
-          (e, t) => WsdClient(e, trace: t, busyRetryDelays: const []),
+          (e, t, {pin}) => WsdClient(e, trace: t, busyRetryDelays: const []),
       discovery: discovery,
       rowTimeout: rowTimeout,
     );

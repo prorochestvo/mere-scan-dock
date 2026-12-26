@@ -24,7 +24,8 @@ class BonjourDiscovery implements ScannerDiscovery {
            eventChannel ?? const EventChannel(bonjourEventChannelName),
        _clientFactory =
            clientFactory ??
-           ((endpoint, trace) => WsdClient(endpoint, trace: trace)) {
+           ((endpoint, trace, {pin}) =>
+               WsdClient(endpoint, trace: trace, pinnedDigest: pin)) {
     if (maxConcurrentChecks < 1) {
       throw ArgumentError.value(maxConcurrentChecks, 'maxConcurrentChecks');
     }
