@@ -410,7 +410,7 @@ class WsdClient {
             'sca:JobDescription',
             nest: () {
               text('sca:JobName', jobName);
-              text('sca:JobOriginatingUserName', 'Mere Scan Dock');
+              text('sca:JobOriginatingUserName', 'MereScan');
             },
           );
           b.element(

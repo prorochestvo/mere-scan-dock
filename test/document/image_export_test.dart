@@ -3,8 +3,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
-import 'package:merescandock/document/document.dart';
-import 'package:merescandock/wsd/wsd.dart';
+import 'package:merescan/document/document.dart';
+import 'package:merescan/wsd/wsd.dart';
 
 /// A 60x30 page: a red 10x10 block in the top-left corner on white.
 img.Image _marked() {

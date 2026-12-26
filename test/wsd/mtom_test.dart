@@ -4,7 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/wsd/wsd.dart';
+import 'package:merescan/wsd/wsd.dart';
 
 void main() {
   const type = 'multipart/related; boundary="b1"; type="application/xop+xml"';

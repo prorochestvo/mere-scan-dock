@@ -4,11 +4,12 @@ Guidance for coding agents in this repository. `CLAUDE.md` is a symlink to this 
 
 ## Project
 
-- Flutter app for macOS and iOS: scan over WSD (WS-Scan). Printing is out of scope for the
-  first release (backlog).
+- MereScan (repository `mere-scan-dock`): Flutter app for macOS and iOS: scan over WSD
+  (WS-Scan). Printing is out of scope for the first release (backlog).
 - The app talks to the printer directly on the local network. There is no server component.
-- Bundle ID: `dev.seilbekskindirov.merescandock.app` (all platforms). It must not change
-  after the first App Store Connect upload.
+- Bundle ID and package name: `dev.seilbekskindirov.merescan` (all platforms). It is
+  registered in the Apple Developer account, App Store Connect and Google Play Console, and
+  must not change.
 
 ## Working agreement
 

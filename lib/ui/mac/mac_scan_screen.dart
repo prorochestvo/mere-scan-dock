@@ -265,7 +265,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
           child: Row(
             children: [
               const Text(
-                'Mere Scan Dock',
+                'MereScan',
                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
               ),
               const SizedBox(width: 12),

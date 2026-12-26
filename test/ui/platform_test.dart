@@ -3,12 +3,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/document/document.dart';
-import 'package:merescandock/ui/app.dart';
-import 'package:merescandock/ui/export.dart';
-import 'package:merescandock/ui/messages.dart';
-import 'package:merescandock/ui/scan_session.dart';
-import 'package:merescandock/wsd/wsd.dart';
+import 'package:merescan/document/document.dart';
+import 'package:merescan/ui/app.dart';
+import 'package:merescan/ui/export.dart';
+import 'package:merescan/ui/messages.dart';
+import 'package:merescan/ui/scan_session.dart';
+import 'package:merescan/wsd/wsd.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../wsd/fake_scanner.dart';
@@ -513,7 +513,7 @@ void main() {
       final h = SessionHarness(root, clientFactory: clientFactory);
       addTearDown(h.session.dispose);
       await t.pumpWidget(
-        MereScanDockApp(dependencies: h.deps, layout: AppLayout.mac),
+        MereScanApp(dependencies: h.deps, layout: AppLayout.mac),
       );
       await t.pump();
       await t.enterText(find.byKey(const Key('address')), address());

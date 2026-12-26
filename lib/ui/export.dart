@@ -270,7 +270,7 @@ Future<void> _copyDirect(
   try {
     if (await target.exists()) {
       backupDir = await (backupRoot ?? Directory.systemTemp).createTemp(
-        'merescandock-backup-',
+        'merescan-backup-',
       );
       backup = await target.copy('${backupDir.path}/original');
     }

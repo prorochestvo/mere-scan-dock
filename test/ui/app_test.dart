@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/ui/app.dart';
+import 'package:merescan/ui/app.dart';
 
 import '../wsd/fake_scanner.dart';
 import 'support.dart';
@@ -54,7 +54,7 @@ void main() {
         : const Size(390, 844);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    await t.pumpWidget(MereScanDockApp(dependencies: h.deps, layout: layout));
+    await t.pumpWidget(MereScanApp(dependencies: h.deps, layout: layout));
     await t.pump();
     await t.pump();
     await body(t);

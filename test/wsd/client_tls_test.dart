@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/wsd/wsd.dart';
+import 'package:merescan/wsd/wsd.dart';
 
 import 'fake_scanner.dart';
 

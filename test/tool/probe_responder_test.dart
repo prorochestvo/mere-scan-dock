@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/wsd/ws_discovery.dart';
+import 'package:merescan/wsd/ws_discovery.dart';
 
 import '../../tool/src/probe_responder.dart';
 

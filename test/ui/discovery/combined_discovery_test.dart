@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/ui/discovery/combined_discovery.dart';
-import 'package:merescandock/ui/discovery/discovery.dart';
+import 'package:merescan/ui/discovery/combined_discovery.dart';
+import 'package:merescan/ui/discovery/discovery.dart';
 
 void main() {
   test(

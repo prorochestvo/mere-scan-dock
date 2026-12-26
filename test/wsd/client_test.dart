@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/wsd/wsd.dart';
+import 'package:merescan/wsd/wsd.dart';
 import 'package:xml/xml.dart';
 
 import 'fake_scanner.dart';

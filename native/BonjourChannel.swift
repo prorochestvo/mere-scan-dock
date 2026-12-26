@@ -9,9 +9,9 @@ import dnssd
 import Foundation
 
 final class BonjourChannel: NSObject, FlutterStreamHandler {
-  private let methodName = "dev.seilbekskindirov.merescandock/bonjour"
-  private let eventName = "dev.seilbekskindirov.merescandock/bonjour/events"
-  private let queue = DispatchQueue(label: "dev.seilbekskindirov.merescandock.bonjour")
+  private let methodName = "dev.seilbekskindirov.merescan/bonjour"
+  private let eventName = "dev.seilbekskindirov.merescan/bonjour/events"
+  private let queue = DispatchQueue(label: "dev.seilbekskindirov.merescan.bonjour")
   private var sink: FlutterEventSink?
   private var searchId: Int?
   private var browsers: [NWBrowser] = []

@@ -2,13 +2,13 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:merescandock/document/document.dart';
-import 'package:merescandock/ui/export.dart';
-import 'package:merescandock/ui/ios/ios_scan_screen.dart';
-import 'package:merescandock/ui/messages.dart';
-import 'package:merescandock/ui/scan_session.dart';
-import 'package:merescandock/ui/theme.dart';
-import 'package:merescandock/wsd/wsd.dart';
+import 'package:merescan/document/document.dart';
+import 'package:merescan/ui/export.dart';
+import 'package:merescan/ui/ios/ios_scan_screen.dart';
+import 'package:merescan/ui/messages.dart';
+import 'package:merescan/ui/scan_session.dart';
+import 'package:merescan/ui/theme.dart';
+import 'package:merescan/wsd/wsd.dart';
 
 import '../../wsd/fake_scanner.dart';
 import '../support.dart';
