@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import 'discovery/combined_discovery.dart';
 import 'export.dart';
 import 'ios/ios_scan_screen.dart';
 import 'mac/mac_scan_screen.dart';
+import 'mac/settings_relay.dart';
 import 'scan_session.dart';
 import 'scanner_controller.dart';
 import 'theme.dart';
@@ -54,6 +56,7 @@ class MereScanApp extends StatefulWidget {
     this.dependencies,
     this.layout,
     this.controller,
+    this.settingsLink,
   });
 
   final SessionDependencies? dependencies;
@@ -62,6 +65,10 @@ class MereScanApp extends StatefulWidget {
   /// absent, and disposes only the one it created.
   final ScannerController? controller;
   final AppLayout? layout;
+
+  /// The relay to the macOS Settings window. The app uses the platform
+  /// channel when absent on macOS with the default layout, and none otherwise.
+  final RelayLink? settingsLink;
 
   @override
   State<MereScanApp> createState() => _MereScanAppState();
@@ -73,8 +80,15 @@ class _MereScanAppState extends State<MereScanApp> with WidgetsBindingObserver {
   late final AppLayout _layout =
       widget.layout ?? (Platform.isIOS ? AppLayout.ios : AppLayout.mac);
 
+  late final RelayLink? _settingsLink =
+      widget.settingsLink ??
+      (widget.layout == null && Platform.isMacOS ? ChannelRelayLink() : null);
+
   late final ScannerController _controller =
-      widget.controller ?? ScannerController();
+      widget.controller ??
+      ScannerController(
+        discovery: _settingsLink == null ? null : CombinedDiscovery.platform(),
+      );
 
   late final ScanSession _session = ScanSession(
     widget.dependencies ??
@@ -86,9 +100,19 @@ class _MereScanAppState extends State<MereScanApp> with WidgetsBindingObserver {
     _controller,
   );
 
+  SettingsRelayHost? _relay;
+
   @override
   void initState() {
     super.initState();
+    final link = _settingsLink;
+    if (link != null) {
+      _relay = SettingsRelayHost(
+        controller: _controller,
+        session: _session,
+        link: link,
+      );
+    }
     WidgetsBinding.instance.addObserver(this);
     unawaited(_startScanners());
   }
@@ -114,6 +138,7 @@ class _MereScanAppState extends State<MereScanApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _relay?.dispose();
     _session.dispose();
     if (widget.controller == null) _controller.dispose();
     super.dispose();
