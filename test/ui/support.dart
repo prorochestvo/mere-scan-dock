@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:merescan/document/document.dart';
 import 'package:merescan/trace.dart';
 import 'package:merescan/ui/address_store.dart';
+import 'package:merescan/ui/discovery/discovery.dart';
 import 'package:merescan/ui/export.dart';
 import 'package:merescan/ui/scan_session.dart';
 import 'package:merescan/ui/scanner_controller.dart';
@@ -98,6 +99,9 @@ class SessionHarness {
     PageProcessor? pageProcessor,
     FakeWakelock? wakelock,
     DateTime Function()? now,
+    ClientFactory? rowClientFactory,
+    ScannerDiscovery? discovery,
+    Duration rowTimeout = const Duration(seconds: 5),
   }) : store = store ?? MemoryStore(),
        storage = storage ?? MemoryStorage(),
        wakelock = wakelock ?? FakeWakelock(),
@@ -117,6 +121,11 @@ class SessionHarness {
       storage: this.storage,
       legacy: this.store,
       newId: () => 'scanner-${++_ids}',
+      rowClientFactory:
+          rowClientFactory ??
+          (e, t) => WsdClient(e, trace: t, busyRetryDelays: const []),
+      discovery: discovery,
+      rowTimeout: rowTimeout,
     );
     session = ScanSession(deps, controller);
   }
