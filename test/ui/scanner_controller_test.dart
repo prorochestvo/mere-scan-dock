@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:merescan/ui/discovery/discovery.dart';
 import 'package:merescan/ui/scan_session.dart';
 import 'package:merescan/ui/scanner_controller.dart';
+import 'package:merescan/ui/scanner_store.dart';
 import 'package:merescan/wsd/wsd.dart';
 
 import '../wsd/fake_scanner.dart';
@@ -200,9 +201,10 @@ void main() {
     test('a failed write reports the failure and changes nothing', () async {
       final h = harness();
       h.storage.failWrite = true;
-      await h.connect(a());
-      expect(h.session.statusIsError, isTrue);
-      expect(h.session.status, contains('cannot be written'));
+      await expectLater(
+        h.connect(a()),
+        throwsA(isA<ScannerStoreWriteException>()),
+      );
       expect(h.controller.scanners, isEmpty);
       expect(endpoints, isEmpty);
       expect(h.session.phase, SessionPhase.disconnected);
@@ -248,11 +250,7 @@ void main() {
         h.controller.remove(first),
         throwsA(isA<ScannerChangeBlocked>()),
       );
-      await expectLater(
-        h.connect(b()),
-        completes,
-      ); // The session shows the lock as a status.
-      expect(h.session.statusIsError, isTrue);
+      await expectLater(h.connect(b()), throwsA(isA<ScannerChangeBlocked>()));
       expect(h.controller.selectedScannerId, first);
       await h.controller.rename(second, 'Spare');
       await h.controller.remove(second);
@@ -472,8 +470,6 @@ void main() {
       gate.complete();
       await connecting;
       expect(h.controller.rowState(id), ScannerRowState.ready);
-      h.session.disconnect();
-      expect(h.controller.rowState(id), ScannerRowState.notChecked);
     });
 
     test(

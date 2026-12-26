@@ -94,9 +94,6 @@ void main() {
     await t.pump(const Duration(seconds: 20));
   });
 
-  String addressText(WidgetTester t) =>
-      t.widget<TextField>(find.byKey(const Key('address'))).controller!.text;
-
   int macPages(WidgetTester t) =>
       int.parse(t.widget<Text>(find.byKey(const Key('pageCount'))).data!);
 
@@ -116,11 +113,17 @@ void main() {
     remembered: () => '192.0.2.10',
   );
 
-  appTest('shows the remembered address', AppLayout.ios, (t) async {
-    await t.tap(find.byKey(const Key('settings-button')));
-    await t.pumpAndSettle();
-    await until(t, () => addressText(t) == '192.0.2.10');
-  }, remembered: () => '192.0.2.10');
+  appTest(
+    'shows the remembered scanner in settings',
+    AppLayout.ios,
+    (t) async {
+      await t.tap(find.byKey(const Key('settings-button')));
+      await t.pumpAndSettle();
+      await until(t, () => t.any(find.text('192.0.2.10')));
+      expect(find.byKey(const Key('scanners-row')), findsOneWidget);
+    },
+    remembered: () => '192.0.2.10',
+  );
 
   testWidgets(
     'iOS empty start stays closed and pause cancels Scanners search',
@@ -176,29 +179,22 @@ void main() {
     remembered: () => '127.0.0.1:${fake.endpoint.port}',
   );
 
-  appTest('two pages then Export builds a two-page PDF', AppLayout.ios, (
-    t,
-  ) async {
-    await t.tap(find.byKey(const Key('settings-button')));
-    await t.pumpAndSettle();
-    await t.enterText(
-      find.byKey(const Key('address')),
-      '127.0.0.1:${fake.endpoint.port}',
-    );
-    await t.pump();
-    await t.tap(find.byKey(const Key('connect')));
-    await until(t, () => t.any(find.textContaining('Ready')));
-    await t.tap(find.byKey(const Key('settings-done')));
-    await t.pumpAndSettle();
-    for (var n = 1; n <= 2; n++) {
-      await t.tap(find.byKey(const Key('scan-button')));
-      await until(t, () => iosPages(t) == n);
-    }
-    await t.tap(find.text('Export'));
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('export-confirm')));
-    await until(t, () => exporter.bytes != null);
-    expect(pdfPageCount(exporter.bytes!), 2);
-    expect(iosPages(t), 2);
-  });
+  appTest(
+    'two pages then Export builds a two-page PDF',
+    AppLayout.ios,
+    (t) async {
+      await until(t, () => t.any(find.textContaining('Ready')));
+      for (var n = 1; n <= 2; n++) {
+        await t.tap(find.byKey(const Key('scan-button')));
+        await until(t, () => iosPages(t) == n);
+      }
+      await t.tap(find.text('Export'));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('export-confirm')));
+      await until(t, () => exporter.bytes != null);
+      expect(pdfPageCount(exporter.bytes!), 2);
+      expect(iosPages(t), 2);
+    },
+    remembered: () => '127.0.0.1:${fake.endpoint.port}',
+  );
 }

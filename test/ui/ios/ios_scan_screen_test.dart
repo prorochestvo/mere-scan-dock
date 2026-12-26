@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -37,6 +38,22 @@ class DeniedClient extends WsdClient {
       throw ScanTransportFailure(
         const SocketException('denied', osError: OSError('', 65)),
       );
+}
+
+/// A client whose scan fails with a transport error that is not a denial.
+class _FailingScan extends WsdClient {
+  _FailingScan(super.endpoint) : super(busyRetryDelays: const []);
+
+  @override
+  Future<ScannedPage?> scanPage(
+    ScanSettings settings, {
+    required String jobName,
+    required Directory tempDir,
+    void Function(ScanJob job)? onJob,
+    void Function(int receivedBytes)? onProgress,
+  }) => throw UnknownJobOutcome(
+    ScanTransportFailure(const SocketException('reset')),
+  );
 }
 
 /// Runs [body], then lets the HTTP keep-alive timer of the fake scanner end.
@@ -100,17 +117,8 @@ void main() {
   }
 
   Future<void> connect(WidgetTester t) async {
-    await t.tap(find.byKey(const Key('settings-button')));
-    await t.pumpAndSettle();
-    await t.enterText(
-      find.byKey(const Key('address')),
-      '127.0.0.1:${fake.endpoint.port}',
-    );
-    await t.pump();
-    await t.tap(find.byKey(const Key('connect')));
+    unawaited(h.connect('127.0.0.1:${fake.endpoint.port}'));
     await until(t, () => h.session.capabilities != null);
-    await t.tap(find.byKey(const Key('settings-done')));
-    await t.pumpAndSettle();
   }
 
   Future<void> scanPage(WidgetTester t, int expected) async {
@@ -132,16 +140,17 @@ void main() {
     expect(h.session.phase, SessionPhase.disconnected);
   });
 
-  screenTest('the settings sheet shows the saved address, then the pill shows '
-      'the mode', (t) async {
+  screenTest('the settings sheet links to Scanners, then the pill shows the '
+      'mode', (t) async {
     final saved = '127.0.0.1:${fake.endpoint.port}';
     h = SessionHarness(root, store: MemoryStore(saved), exporter: exporter);
     await t.runAsync(h.controller.start);
     await pumpScreen(t);
     await t.tap(find.byKey(const Key('settings-button')));
     await t.pumpAndSettle();
-    final field = t.widget<TextField>(find.byKey(const Key('address')));
-    expect(field.controller!.text, saved);
+    expect(find.byKey(const Key('address')), findsNothing);
+    expect(find.byKey(const Key('scanners-row')), findsOneWidget);
+    expect(find.text(saved), findsOneWidget);
     await until(t, () => h.session.capabilities != null);
     await t.tap(find.byKey(const Key('settings-done')));
     await t.pumpAndSettle();
@@ -192,22 +201,22 @@ void main() {
   });
 
   screenTest('a dismissed error shows again when it repeats', (t) async {
-    await pumpScreen(t);
+    final failing = SessionHarness(
+      root,
+      clientFactory: (e, _, {pin}) => _FailingScan(e),
+    );
+    await pumpScreen(t, harness: failing);
+    unawaited(failing.connect('127.0.0.1:${fake.endpoint.port}'));
+    await until(t, () => failing.session.capabilities != null);
     for (var attempt = 0; attempt < 2; attempt++) {
-      await t.tap(find.byKey(const Key('settings-button')));
-      await t.pumpAndSettle();
-      await t.enterText(find.byKey(const Key('address')), '127.0.0.1:1');
-      await t.pump();
-      final serial = h.session.statusSerial;
-      await t.tap(find.byKey(const Key('connect')));
+      await t.tap(find.byKey(const Key('scan-button')));
       await until(
         t,
         () =>
-            h.session.statusSerial > serial + 1 &&
-            h.session.phase == SessionPhase.disconnected,
+            failing.session.statusIsError &&
+            failing.session.phase == SessionPhase.ready,
       );
-      await t.tap(find.byKey(const Key('settings-done')));
-      await t.pumpAndSettle();
+      await t.pump();
       expect(find.byKey(const Key('error-card')), findsOneWidget);
       await t.tap(find.text('Dismiss'));
       await t.pump();
@@ -215,32 +224,19 @@ void main() {
     }
   });
 
-  screenTest('an invalid address blocks Connect; Disconnect after connect', (
+  screenTest('the scanner controls are in Scanners, not the settings sheet', (
     t,
   ) async {
     await pumpScreen(t);
     await t.tap(find.byKey(const Key('settings-button')));
     await t.pumpAndSettle();
-    await t.enterText(find.byKey(const Key('address')), 'host:99999');
-    await t.pump();
-    expect(find.textContaining('port must be from 1 to 65535'), findsOneWidget);
-    expect(
-      t.widget<FilledButton>(find.byKey(const Key('connect'))).onPressed,
-      isNull,
-    );
-    await t.tap(find.byKey(const Key('settings-done')));
+    expect(find.byKey(const Key('scanners-row')), findsOneWidget);
+    expect(find.byKey(const Key('address')), findsNothing);
+    await t.tap(find.byKey(const Key('scanners-row')));
     await t.pumpAndSettle();
-    await connect(t);
-    await t.tap(find.byKey(const Key('settings-button')));
-    await t.pumpAndSettle();
-    await t.ensureVisible(find.byKey(const Key('disconnect')));
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('disconnect')));
-    await t.pump();
-    expect(h.session.phase, SessionPhase.disconnected);
-    expect(find.byKey(const Key('connect')), findsOneWidget);
-    await t.tap(find.byKey(const Key('settings-done')));
-    await t.pumpAndSettle();
+    expect(find.text('Scanners'), findsOneWidget);
+    expect(find.text('Scan settings'), findsNothing);
+    expect(h.controller.scannersRequested, isTrue);
   });
 
   screenTest('a long press then a drag reorders the pages', (t) async {
@@ -411,20 +407,14 @@ void main() {
     t,
   ) async {
     await pumpScreen(t);
-    await t.tap(find.byKey(const Key('settings-button')));
-    await t.pumpAndSettle();
-    await t.enterText(find.byKey(const Key('address')), '127.0.0.1:1');
-    await t.pump();
-    await t.tap(find.byKey(const Key('connect')));
+    unawaited(h.connect('127.0.0.1:1'));
     await until(t, () => h.session.statusIsError);
-    await t.tap(find.byKey(const Key('settings-done')));
-    await t.pumpAndSettle();
     expect(find.byKey(const Key('error-card')), findsOneWidget);
+    expect(find.text('Cannot reach the scanner'), findsOneWidget);
     expect(find.text('Open Settings'), findsNothing);
-    expect(find.text('Retry'), findsNothing);
-    await t.tap(find.text('Dismiss'));
-    await t.pump();
-    expect(find.byKey(const Key('error-card')), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.byKey(const Key('choose-scanner')), findsOneWidget);
+    expect(find.text('Dismiss'), findsNothing);
   });
 
   screenTest('a local network denial offers Retry and Open Settings', (
@@ -438,6 +428,7 @@ void main() {
     await t.runAsync(() => denied.connect('192.0.2.10'));
     await t.pump();
     expect(find.text('Local network access may be denied'), findsOneWidget);
+    expect(find.text('Cannot reach the scanner'), findsNothing);
     expect(find.textContaining('Settings > Privacy'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
     await t.tap(find.text('Open Settings'));

@@ -172,35 +172,6 @@ void main() {
     expect(addressProblem('ftp://192.0.2.10'), contains('http'));
   });
 
-  test('disconnect is refused with pages and allowed without', () async {
-    await connect();
-    await h.session.scanNextPage();
-    expect(h.session.canDisconnect, isFalse);
-    h.session.disconnect();
-    expect(h.session.phase, SessionPhase.ready);
-    h.session.newDocument();
-    h.session.disconnect();
-    expect(h.session.phase, SessionPhase.disconnected);
-    expect(h.session.capabilities, isNull);
-  });
-
-  test('disconnect after a denied scan clears the retry', () async {
-    final failing = SessionHarness(
-      root,
-      clientFactory: (e, t, {pin}) =>
-          FlakyScan(e, const SocketException('x', osError: OSError('', 65))),
-    );
-    addTearDown(failing.session.dispose);
-    await failing.connect(address());
-    await failing.session.scanNextPage();
-    expect(failing.session.canRetry, isTrue);
-    expect(failing.session.localNetworkDenied, isTrue);
-    failing.session.disconnect();
-    expect(failing.session.phase, SessionPhase.disconnected);
-    expect(failing.session.canRetry, isFalse);
-    expect(failing.session.localNetworkDenied, isFalse);
-  });
-
   test('a second tap during a scan starts no second job', () async {
     await connect();
     fake.stallAt = 1000;
@@ -232,11 +203,18 @@ void main() {
     expect(h.session.status, contains('Check the scanner'));
   });
 
-  test('an invalid address sets an error and does not connect', () async {
-    await h.connect('host:99999');
+  test('an invalid address is refused and does not connect', () async {
+    await expectLater(
+      h.connect('host:99999'),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('port'),
+        ),
+      ),
+    );
     expect(h.session.phase, SessionPhase.disconnected);
-    expect(h.session.statusIsError, isTrue);
-    expect(h.session.status, contains('port'));
     expect(h.controller.scanners, isEmpty);
   });
 

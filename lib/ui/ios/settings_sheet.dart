@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../document/document.dart';
 import '../scan_session.dart';
+import '../scanner_controller.dart';
 import '../theme.dart';
 
 /// The label of a WSD color mode on the iPhone screen.
@@ -17,10 +18,15 @@ String colorModeLabel(String mode) => switch (mode) {
 Future<void> showSettingsSheet(
   BuildContext context, {
   required ScanSession session,
-  required TextEditingController address,
+  required ScannerController controller,
+  required VoidCallback onOpenScanners,
 }) => showCupertinoModalPopup<void>(
   context: context,
-  builder: (_) => SettingsSheet(session: session, address: address),
+  builder: (_) => SettingsSheet(
+    session: session,
+    controller: controller,
+    onOpenScanners: onOpenScanners,
+  ),
 );
 
 /// The settings sheet: mode, resolution, adjustments and the scanner address.
@@ -28,11 +34,13 @@ class SettingsSheet extends StatefulWidget {
   const SettingsSheet({
     super.key,
     required this.session,
-    required this.address,
+    required this.controller,
+    required this.onOpenScanners,
   });
 
   final ScanSession session;
-  final TextEditingController address;
+  final ScannerController controller;
+  final VoidCallback onOpenScanners;
 
   @override
   State<SettingsSheet> createState() => _SettingsSheetState();
@@ -42,6 +50,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
   bool _adjustments = false;
 
   ScanSession get _s => widget.session;
+
+  ScannerController get _controller => widget.controller;
 
   @override
   Widget build(BuildContext context) {
@@ -58,7 +68,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
           child: SafeArea(
             top: false,
             child: ListenableBuilder(
-              listenable: _s,
+              listenable: Listenable.merge([_s, _controller]),
               builder: (context, _) => ListView(
                 shrinkWrap: true,
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
@@ -254,60 +264,40 @@ class _SettingsSheetState extends State<SettingsSheet> {
   );
 
   Widget _scannerGroup(ScanColors colors) {
-    final connected = _s.capabilities != null;
-    final editable = !_s.busy && !connected;
-    return ValueListenableBuilder<TextEditingValue>(
-      valueListenable: widget.address,
-      builder: (context, value, _) {
-        final problem = editable ? addressProblem(value.text) : null;
-        final canConnect =
-            editable && value.text.trim().isNotEmpty && problem == null;
-        return _group(colors, [
-          const Text('Scanner', style: TextStyle(fontWeight: FontWeight.w500)),
-          const SizedBox(height: 8),
-          TextField(
-            key: const Key('address'),
-            controller: widget.address,
-            enabled: editable,
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-            decoration: InputDecoration(
-              labelText: 'Scanner address',
-              hintText: 'IP, host:port or URL',
-              errorText: problem,
-              errorMaxLines: 3,
-            ),
-            onSubmitted: (v) {
-              if (canConnect) _s.connectAddress(v);
-            },
-          ),
-          if (connected && !_s.canDisconnect && _s.pageCount > 0) ...[
-            const SizedBox(height: 6),
-            Text(
-              'Start a new document to change the scanner.',
-              key: const Key('scanner-locked'),
-              style: TextStyle(color: colors.muted, fontSize: 12),
-            ),
-          ],
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: connected
-                ? OutlinedButton(
-                    key: const Key('disconnect'),
-                    onPressed: _s.canDisconnect ? _s.disconnect : null,
-                    child: const Text('Disconnect'),
-                  )
-                : FilledButton(
-                    key: const Key('connect'),
-                    onPressed: canConnect
-                        ? () => _s.connectAddress(widget.address.text)
-                        : null,
-                    child: const Text('Connect'),
+    final selected = _controller.selected;
+    return _group(colors, [
+      Semantics(
+        button: true,
+        label: 'Scanners, ${selected?.displayName ?? 'No scanner'}',
+        child: InkWell(
+          key: const Key('scanners-row'),
+          onTap: () {
+            Navigator.of(context).pop();
+            widget.onOpenScanners();
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                const Expanded(child: Text('Scanners')),
+                Flexible(
+                  child: Text(
+                    selected?.displayName ?? 'No scanner',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: colors.muted),
                   ),
+                ),
+                const SizedBox(width: 6),
+                Icon(
+                  CupertinoIcons.chevron_right,
+                  size: 16,
+                  color: colors.muted,
+                ),
+              ],
+            ),
           ),
-        ]);
-      },
-    );
+        ),
+      ),
+    ]);
   }
 }

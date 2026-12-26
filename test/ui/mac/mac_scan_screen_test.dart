@@ -98,7 +98,7 @@ void main() {
   }
 
   Future<void> connect(WidgetTester t) async {
-    unawaited(s.connectAddress('127.0.0.1:${fake.endpoint.port}'));
+    unawaited(h.connect('127.0.0.1:${fake.endpoint.port}'));
     await until(t, () => s.phase == SessionPhase.ready);
     await t.pump();
   }
@@ -349,7 +349,7 @@ void main() {
       'Scanners', (t) async {
     await pumpScreen(t);
     // Port 1 on loopback refuses the connection.
-    unawaited(s.connectAddress('127.0.0.1:1'));
+    unawaited(h.connect('127.0.0.1:1'));
     await until(t, () => s.statusIsError);
     await t.pump();
     expect(find.byType(ErrorCard), findsOneWidget);
