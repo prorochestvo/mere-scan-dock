@@ -68,9 +68,7 @@ void main() {
   });
 
   group('MereScanApp on iOS', () {
-    testWidgets('keeps the empty-store request until Task 12 removes it', (
-      t,
-    ) async {
+    testWidgets('does not open Scanners on an empty store', (t) async {
       final h = SessionHarness(root);
       addTearDown(h.session.dispose);
       final controller = ScannerController(storage: h.storage, legacy: h.store);
@@ -88,7 +86,9 @@ void main() {
       await t.runAsync(() => controller.start());
       await t.pump();
       await t.pump();
-      expect(controller.scannersRequested, isTrue);
+      expect(controller.scannersRequested, isFalse);
+      expect(find.text('No scanner yet'), findsOneWidget);
+      expect(find.text('Scanners'), findsNothing);
       await t.pumpWidget(const SizedBox());
       await t.pump(const Duration(seconds: 20));
     });

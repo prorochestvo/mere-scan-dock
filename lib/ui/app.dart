@@ -87,7 +87,9 @@ class _MereScanAppState extends State<MereScanApp> with WidgetsBindingObserver {
   late final ScannerController _controller =
       widget.controller ??
       ScannerController(
-        discovery: _settingsLink == null ? null : CombinedDiscovery.platform(),
+        discovery: _settingsLink != null || _layout == AppLayout.ios
+            ? CombinedDiscovery.platform()
+            : null,
       );
 
   late final ScanSession _session = ScanSession(
@@ -117,22 +119,16 @@ class _MereScanAppState extends State<MereScanApp> with WidgetsBindingObserver {
     unawaited(_startScanners());
   }
 
-  /// Loads the saved scanners once and connects to the selection. On iOS it
-  /// also asks for the Scanners surface after the first frame when none is
-  /// saved; macOS never opens the Scanners window by itself.
+  /// Loads the saved scanners once and connects to the selection.
   Future<void> _startScanners() async {
     await _controller.start();
-    if (!mounted || _layout == AppLayout.mac) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _controller.requestScannersIfEmpty();
-    });
-    WidgetsBinding.instance.scheduleFrame();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       unawaited(_session.stopForBackground());
+      unawaited(_controller.cancelSearch());
     }
   }
 
@@ -160,6 +156,7 @@ class _MereScanAppState extends State<MereScanApp> with WidgetsBindingObserver {
         ),
         AppLayout.ios => IosScanScreen(
           session: _session,
+          controller: _controller,
           exportKey: _exportKey,
         ),
       },

@@ -286,7 +286,11 @@ class _MacScanScreenState extends State<MacScanScreen> {
     SessionPhase.scanning => ScannerState.scanning,
     SessionPhase.ready || SessionPhase.saving => ScannerState.ready,
     SessionPhase.disconnected =>
-      _s.statusIsError ? ScannerState.notReachable : ScannerState.notConnected,
+      _c.selected == null
+          ? ScannerState.noScanner
+          : _s.statusIsError
+          ? ScannerState.notReachable
+          : ScannerState.notConnected,
   };
 
   /// A toolbar button; its tooltip names the keyboard shortcut.
@@ -327,7 +331,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
                   alignment: Alignment.centerLeft,
                   child: ScannerChip(
                     state: _c.selected == null
-                        ? ScannerState.notConnected
+                        ? ScannerState.noScanner
                         : _chipState,
                     name: _s.scannerName ?? _c.selected?.displayName,
                   ),
