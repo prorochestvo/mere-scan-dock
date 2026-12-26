@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <clipPath id="macShape"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <filter id="macShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000000" flood-opacity="0.3"/>
+    </filter>
+  </defs>
+  <g filter="url(#macShadow)">
+    <g clip-path="url(#macShape)">
+      <svg x="100" y="100" width="824" height="824" viewBox="0 0 1024 1024">
+  <!-- MereScan app icon master (concept B): the letter M crossed by a scan line.
+       Full-bleed 1024 px artwork. tool/gen_app_icons.py renders all PNG sizes from this file. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34343a"/>
+      <stop offset="1" stop-color="#111113"/>
+    </linearGradient>
+    <linearGradient id="blue" gradientUnits="userSpaceOnUse" x1="0" y1="560" x2="0" y2="830">
+      <stop offset="0" stop-color="#3aa0ff"/>
+      <stop offset="1" stop-color="#0a64e0"/>
+    </linearGradient>
+    <clipPath id="above"><rect width="1024" height="560"/></clipPath>
+    <clipPath id="below"><rect y="560" width="1024" height="464"/></clipPath>
+    <filter id="glow" x="-20%" y="-200%" width="140%" height="500%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <polyline points="262,770 262,270 512,560 762,270 762,770" fill="none" stroke="#ffffff"
+            stroke-width="120" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#above)"/>
+  <polyline points="262,770 262,270 512,560 762,270 762,770" fill="none" stroke="url(#blue)"
+            stroke-width="120" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#below)"/>
+  <rect x="150" y="540" width="724" height="44" rx="22" fill="#4fd2ff" filter="url(#glow)"/>
+  <rect x="164" y="546" width="696" height="30" rx="15" fill="#e8fbff"/>
+</svg>
+    </g>
+  </g>
+</svg>
