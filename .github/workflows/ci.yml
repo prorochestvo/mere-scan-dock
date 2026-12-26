@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.41.2"
+  XCODE_VERSION: "26.6"
+
+jobs:
+  verify:
+    name: verify
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        run: sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Record toolchain
+        run: |
+          flutter --version
+          xcodebuild -version
+          pod --version
+      - name: make verify
+        run: make verify
+
+  macos-build:
+    name: macos-build
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        run: sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Record toolchain
+        run: |
+          flutter --version
+          xcodebuild -version
+          pod --version
+      - name: flutter build macos --release
+        run: |
+          flutter precache --macos
+          flutter build macos --release
+      - name: Verify architecture slices
+        run: |
+          app="build/macos/Build/Products/Release/MereScan.app"
+          test -d "$app"
+          status=0
+          for bin in \
+            "$app/Contents/MacOS/MereScan" \
+            "$app/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS" \
+            "$app/Contents/Frameworks/App.framework/Versions/A/App"; do
+            archs="$(lipo -archs "$bin")"
+            echo "$bin: $archs"
+            for arch in arm64 x86_64; do
+              case " $archs " in
+                *" $arch "*) ;;
+                *) echo "::error::$bin has no $arch slice"; status=1 ;;
+              esac
+            done
+          done
+          exit "$status"
+      - name: Record commit
+        run: echo "Built commit $GITHUB_SHA"
+
+  ios-build:
+    name: ios-build
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        run: sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Record toolchain
+        run: |
+          flutter --version
+          xcodebuild -version
+          pod --version
+      - name: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign
