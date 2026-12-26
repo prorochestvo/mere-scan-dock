@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../theme.dart';
+import 'scanners_view.dart';
 import 'settings_relay.dart';
 
-/// The app that runs on the Settings engine. Task 10 replaces the body with
-/// the Scanners view.
+/// The app that runs on the Settings engine: the Scanners view.
 class ScannersSettingsApp extends StatefulWidget {
-  const ScannersSettingsApp({super.key, this.client});
+  const ScannersSettingsApp({super.key, this.client, this.launcher});
 
   /// The relay end. The app creates one on the platform channel when absent.
   final SettingsRelayClient? client;
+
+  /// Opens System Settings. Tests inject a fake.
+  final UriLauncher? launcher;
 
   @override
   State<ScannersSettingsApp> createState() => _ScannersSettingsAppState();
@@ -32,27 +36,18 @@ class _ScannersSettingsAppState extends State<ScannersSettingsApp> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Scanners',
-      debugShowCheckedModeBanner: false,
-      theme: lightTheme(),
-      darkTheme: darkTheme(),
-      themeMode: ThemeMode.system,
-      home: ListenableBuilder(
-        listenable: _client,
-        builder: (context, _) {
-          final count = _client.snapshot?.scanners.length;
-          return Scaffold(
-            body: Center(
-              child: Text(
-                count == null ? 'Scanners' : 'Scanners: $count',
-                key: const Key('settings-placeholder'),
-              ),
-            ),
-          );
-        },
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Scanners',
+    debugShowCheckedModeBanner: false,
+    theme: lightTheme(),
+    darkTheme: darkTheme(),
+    themeMode: ThemeMode.system,
+    home: ListenableBuilder(
+      listenable: _client,
+      builder: (context, _) => ScannersView(
+        client: _client,
+        launcher: widget.launcher ?? ((uri) => launchUrl(uri)),
       ),
-    );
-  }
+    ),
+  );
 }
