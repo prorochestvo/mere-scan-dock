@@ -39,7 +39,7 @@ void main() {
     final discovery = BonjourDiscovery(
       methodChannel: methods,
       eventChannel: events,
-      clientFactory: (endpoint, trace) {
+      clientFactory: (endpoint, trace, {pin}) {
         final client = _TestClient(endpoint);
         clients.add(client);
         return client;
@@ -61,7 +61,7 @@ void main() {
 
   test('drops eSCL candidates that fail WS-Scan capabilities', () async {
     final discovery = _discovery(
-      (endpoint, trace) => _TestClient(endpoint, fail: true),
+      (endpoint, trace, {pin}) => _TestClient(endpoint, fail: true),
     );
     final search = discovery.search();
     final result = search.events.toList();
@@ -76,7 +76,7 @@ void main() {
     'publishes an endpoint once and keeps different hosts with equal names',
     () async {
       final clients = <_TestClient>[];
-      final discovery = _discovery((endpoint, trace) {
+      final discovery = _discovery((endpoint, trace, {pin}) {
         final client = _TestClient(endpoint);
         clients.add(client);
         return client;
@@ -102,7 +102,7 @@ void main() {
       methodChannel: methods,
       eventChannel: events,
       deadline: const Duration(milliseconds: 10),
-      clientFactory: (endpoint, trace) => _TestClient(endpoint),
+      clientFactory: (endpoint, trace, {pin}) => _TestClient(endpoint),
     );
     final search = discovery.search();
     final received = await search.events.toList();
@@ -113,7 +113,7 @@ void main() {
 
   test('browser failure is distinct from an empty search', () async {
     final search = _discovery(
-      (endpoint, trace) => _TestClient(endpoint),
+      (endpoint, trace, {pin}) => _TestClient(endpoint),
     ).search();
     final result = search.events.toList();
     await Future<void>.delayed(Duration.zero);
@@ -125,7 +125,9 @@ void main() {
   test(
     'permission denial ends one search and a new search can find scanners',
     () async {
-      final discovery = _discovery((endpoint, trace) => _TestClient(endpoint));
+      final discovery = _discovery(
+        (endpoint, trace, {pin}) => _TestClient(endpoint),
+      );
       final deniedSearch = discovery.search();
       final deniedResult = deniedSearch.events.toList();
       await Future<void>.delayed(Duration.zero);
@@ -140,7 +142,9 @@ void main() {
   );
 
   test('ignores callbacks from a cancelled search', () async {
-    final discovery = _discovery((endpoint, trace) => _TestClient(endpoint));
+    final discovery = _discovery(
+      (endpoint, trace, {pin}) => _TestClient(endpoint),
+    );
     final old = discovery.search();
     final oldEvents = <DiscoveryEvent>[];
     final oldSub = old.events.listen(oldEvents.add);

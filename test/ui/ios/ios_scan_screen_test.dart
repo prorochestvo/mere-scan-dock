@@ -431,7 +431,7 @@ void main() {
   ) async {
     final denied = SessionHarness(
       root,
-      clientFactory: (e, _) => DeniedClient(e),
+      clientFactory: (e, _, {pin}) => DeniedClient(e),
     );
     await pumpScreen(t, harness: denied);
     await t.runAsync(() => denied.connect('192.0.2.10'));
@@ -449,7 +449,7 @@ void main() {
   screenTest('a failing launcher is ignored', (t) async {
     final denied = SessionHarness(
       root,
-      clientFactory: (e, _) => DeniedClient(e),
+      clientFactory: (e, _, {pin}) => DeniedClient(e),
     );
     await t.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => t.binding.setSurfaceSize(null));

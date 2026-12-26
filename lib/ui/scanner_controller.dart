@@ -22,6 +22,40 @@ class ScannerChangeBlocked implements Exception {
 /// The state of one saved scanner row. Held in memory only.
 enum ScannerRowState { notChecked, checking, connecting, ready, notReachable }
 
+enum TrustKind { firstUse, changed }
+
+class TrustRequest {
+  TrustRequest({
+    required this.scannerId,
+    required this.endpoint,
+    required this.scannerName,
+    required this.address,
+    required this.kind,
+    required this.observedDigest,
+    required this.storedDigest,
+    required this.owner,
+  });
+
+  final String scannerId;
+  final Uri endpoint;
+  final String scannerName;
+  final String address;
+  final TrustKind kind;
+  final String observedDigest;
+  final String? storedDigest;
+  final Object? owner;
+  final Completer<String?> _decision = Completer<String?>();
+  Future<String?> get decision => _decision.future;
+  bool get _resolved => _decision.isCompleted;
+  void approve() {
+    if (!_resolved) _decision.complete(observedDigest);
+  }
+
+  void decline() {
+    if (!_resolved) _decision.complete(null);
+  }
+}
+
 /// The state of the current discovery pass.
 enum DiscoveryState {
   /// No pass has started.
@@ -56,7 +90,9 @@ class ScannerController extends ChangeNotifier {
        _legacy = legacy ?? PreferencesAddressStore(),
        _trace = trace,
        _newId = newId,
-       _rowClients = rowClientFactory ?? ((e, t) => WsdClient(e, trace: t)),
+       _rowClients =
+           rowClientFactory ??
+           ((e, t, {pin}) => WsdClient(e, trace: t, pinnedDigest: pin)),
        _discovery = discovery;
 
   final ScannerSnapshotStorage? _storage;
@@ -96,6 +132,70 @@ class ScannerController extends ChangeNotifier {
   DiscoverySearch? _search;
   StreamSubscription<DiscoveryEvent>? _searchEvents;
   int _searchSerial = 0;
+  final List<TrustRequest> _trustRequests = [];
+
+  TrustRequest? get trustRequest =>
+      _trustRequests.isEmpty ? null : _trustRequests.first;
+
+  TrustRequest requestTrust(
+    SavedScanner scanner,
+    CertificateChallenge challenge, {
+    Object? owner,
+  }) {
+    final current = _store == null ? null : _find(_store!, scanner.id);
+    if (_disposed || current == null || current.endpoint != scanner.endpoint) {
+      final request = TrustRequest(
+        scannerId: scanner.id,
+        endpoint: scanner.endpoint,
+        scannerName: scanner.displayName,
+        address: scanner.address,
+        kind: TrustKind.firstUse,
+        observedDigest: challenge.observedDigest,
+        storedDigest: null,
+        owner: owner,
+      );
+      request.decline();
+      return request;
+    }
+    final stored = current.trustedCertificateSha256;
+    final request = TrustRequest(
+      scannerId: current.id,
+      endpoint: current.endpoint,
+      scannerName: current.displayName,
+      address: current.address,
+      kind: stored == null ? TrustKind.firstUse : TrustKind.changed,
+      observedDigest: challenge.observedDigest,
+      storedDigest: stored,
+      owner: owner,
+    );
+    _trustRequests.add(request);
+    _notify();
+    unawaited(
+      request.decision.then((_) {
+        _trustRequests.remove(request);
+        _notify();
+      }),
+    );
+    return request;
+  }
+
+  void cancelTrustRequests(Object owner) {
+    for (final request
+        in _trustRequests.where((r) => identical(r.owner, owner)).toList()) {
+      request.decline();
+    }
+  }
+
+  Future<bool> commitPin(String id, Uri endpoint, String digest) =>
+      _serial(() async {
+        if (_disposed) return false;
+        final store = await _ready();
+        final scanner = _find(store, id);
+        if (scanner == null || scanner.endpoint != endpoint) return false;
+        await _write(() => store.setTrustedCertificate(id, digest));
+        _changed();
+        return true;
+      });
 
   /// True when the saved scanners are loaded.
   bool get loaded => _store != null;
@@ -342,7 +442,11 @@ class ScannerController extends ChangeNotifier {
     final check = _RowCheck(scanner.endpoint);
     _checks[scanner.id] = check;
     _rowStates[scanner.id] = ScannerRowState.checking;
-    check.client = _rowClients(check.endpoint, null);
+    check.client = _rowClients(
+      check.endpoint,
+      null,
+      pin: scanner.trustedCertificateSha256,
+    );
     unawaited(_runCheck(scanner.id, check));
     _notify();
   }
@@ -402,6 +506,12 @@ class ScannerController extends ChangeNotifier {
         if (!live.contains(id)) _cancelCheck(id);
       }
       _rowStates.removeWhere((id, _) => !live.contains(id));
+      for (final request in _trustRequests.toList()) {
+        final saved = _find(store, request.scannerId);
+        if (saved == null || saved.endpoint != request.endpoint) {
+          request.decline();
+        }
+      }
     }
     _notify();
   }
@@ -449,6 +559,9 @@ class ScannerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final request in _trustRequests.toList()) {
+      request.decline();
+    }
     for (final id in _checks.keys.toList()) {
       _cancelCheck(id);
     }

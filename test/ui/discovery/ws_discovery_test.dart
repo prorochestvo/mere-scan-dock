@@ -14,7 +14,7 @@ void main() {
     final responder = await _Responder.start();
     final clients = <_Client>[];
     final search = WsDiscovery(
-      clientFactory: (endpoint, trace) {
+      clientFactory: (endpoint, trace, {pin}) {
         final client = _Client(endpoint);
         clients.add(client);
         return client;
@@ -110,7 +110,7 @@ void main() {
       ),
       messageIdFactory: () => 'rel',
       deadline: const Duration(milliseconds: 20),
-      clientFactory: (endpoint, trace) {
+      clientFactory: (endpoint, trace, {pin}) {
         final c = _Client(endpoint, fail: true);
         clients.add(c);
         return c;

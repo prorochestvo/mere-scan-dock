@@ -187,7 +187,7 @@ void main() {
   test('disconnect after a denied scan clears the retry', () async {
     final failing = SessionHarness(
       root,
-      clientFactory: (e, t) =>
+      clientFactory: (e, t, {pin}) =>
           FlakyScan(e, const SocketException('x', osError: OSError('', 65))),
     );
     addTearDown(failing.session.dispose);
@@ -395,7 +395,7 @@ void main() {
         final s = SessionHarness(
           root,
           tempRoot: () async => GatedDirectory(root, holder),
-          clientFactory: (e, t) => client = CountingClient(e),
+          clientFactory: (e, t, {pin}) => client = CountingClient(e),
         );
         await s.connect(address());
         await s.session.scanNextPage();
@@ -417,7 +417,7 @@ void main() {
       GatedClient? client;
       final s = SessionHarness(
         root,
-        clientFactory: (e, t) => client = GatedClient(e, gate.future),
+        clientFactory: (e, t, {pin}) => client = GatedClient(e, gate.future),
         pageProcessor:
             (
               page, {
@@ -471,7 +471,7 @@ void main() {
           await gate.future;
           return null;
         },
-        clientFactory: (e, t) {
+        clientFactory: (e, t, {pin}) {
           clients++;
           return WsdClient(e, trace: t);
         },
@@ -541,7 +541,7 @@ void main() {
     test('Retry after a failed preview scans a preview', () async {
       final failing = SessionHarness(
         root,
-        clientFactory: (e, t) =>
+        clientFactory: (e, t, {pin}) =>
             FlakyScan(e, const SocketException('x', osError: OSError('', 65))),
       );
       addTearDown(failing.session.dispose);
@@ -575,7 +575,7 @@ void main() {
       p = SessionHarness(
         root,
         now: () => clock,
-        clientFactory: (e, t) => client = StagedClient(e),
+        clientFactory: (e, t, {pin}) => client = StagedClient(e),
       );
       addTearDown(p.session.dispose);
       await p.connect(address());

@@ -85,7 +85,8 @@ String? sanitizeBaseName(String name) {
 }
 
 /// Creates the client for a confirmed endpoint.
-typedef ClientFactory = WsdClient Function(Uri endpoint, WsdTrace? trace);
+typedef ClientFactory =
+    WsdClient Function(Uri endpoint, WsdTrace? trace, {String? pin});
 
 /// Turns a scanned page into a stored page.
 typedef PageProcessor =
@@ -109,7 +110,9 @@ class SessionDependencies {
   }) : wakelock = wakelock ?? const PluginWakelock(),
        pageProcessor = pageProcessor ?? processPage,
        now = now ?? DateTime.now,
-       clientFactory = clientFactory ?? ((e, t) => WsdClient(e, trace: t)),
+       clientFactory =
+           clientFactory ??
+           ((e, t, {pin}) => WsdClient(e, trace: t, pinnedDigest: pin)),
        tempRoot = tempRoot ?? getTemporaryDirectory,
        openTrace = openTrace ?? DebugTrace.open;
 
@@ -186,6 +189,9 @@ class ScanSession extends ChangeNotifier {
 
   /// True from the end of the transfer until the page is stored.
   bool _processing = false;
+  TrustRequest? _trust;
+  Object? _selectionOwner;
+  Object? _pendingOwner;
 
   /// True when the current cancel came from the app leaving the foreground.
   bool _stoppedInBackground = false;
@@ -244,7 +250,9 @@ class ScanSession extends ChangeNotifier {
 
   /// True while a page edit is allowed.
   bool get _canEdit =>
-      _phase == SessionPhase.ready || _phase == SessionPhase.scanning;
+      _phase == SessionPhase.ready ||
+      _phase == SessionPhase.scanning ||
+      _phase == SessionPhase.disconnected;
 
   /// The document name. It defaults to `Scan YYYY-MM-DD` (local date).
   String get documentName => _documentName ?? _defaultName();
@@ -291,11 +299,11 @@ class ScanSession extends ChangeNotifier {
   /// Repeats the action that failed with a local network error.
   ///
   /// A connect retry reconnects to the selected scanner.
-  Future<void> retry() {
+  Future<void> retry({Object? owner}) {
     final action = _retry;
     if (busy || action == null) return Future.value();
     return switch (action) {
-      _Retry.connect => connect(),
+      _Retry.connect => connect(owner: owner),
       _Retry.scan => scanNextPage(),
       _Retry.preview => preview(),
     };
@@ -348,7 +356,8 @@ class ScanSession extends ChangeNotifier {
 
   /// Saves [input], selects it and connects to it. A problem with the address,
   /// the selection lock or the write shows as an error status.
-  Future<void> connectAddress(String input) async {
+  Future<void> connectAddress(String input, {Object? owner}) async {
+    _selectionOwner = owner;
     try {
       await _controller.addAndSelect(input);
     } on FormatException catch (e) {
@@ -360,8 +369,10 @@ class ScanSession extends ChangeNotifier {
     } on ScannerStoreWriteException catch (e) {
       _setStatus(e.toString(), error: true);
       return;
+    } finally {
+      _selectionOwner = null;
     }
-    await connect();
+    await connect(owner: owner);
   }
 
   /// The selection changed: drop the old connection and connect to the new
@@ -379,6 +390,7 @@ class ScanSession extends ChangeNotifier {
       _reportedError = error;
       return;
     }
+    _cancelTrust();
     _boundId = selected?.id;
     _connectFailed = false;
     _connectToken++;
@@ -391,26 +403,31 @@ class ScanSession extends ChangeNotifier {
       _setStatus('No scanner. Add a scanner to start.');
       return;
     }
-    unawaited(_connectTo(selected));
+    unawaited(_connectTo(selected, owner: _selectionOwner));
   }
 
   /// Probes the selected scanner with `GetScannerElements`. Waits for the
   /// attempt that already runs.
-  Future<void> connect() {
-    if (_phase == SessionPhase.connecting) return _pendingConnect;
+  Future<void> connect({Object? owner}) {
+    if (_phase == SessionPhase.connecting) {
+      if (owner != null) _pendingOwner = owner;
+      return _pendingConnect;
+    }
     if (busy) return Future.value();
     final selected = _controller.selected;
     if (selected == null) {
       _setStatus('No scanner. Add a scanner to start.', error: true);
       return Future.value();
     }
-    return _connectTo(selected);
+    return _connectTo(selected, owner: owner);
   }
 
-  Future<void> _connectTo(SavedScanner scanner) =>
-      _pendingConnect = _probe(scanner);
+  Future<void> _connectTo(SavedScanner scanner, {Object? owner}) =>
+      _pendingConnect = _probe(scanner, owner: owner);
 
-  Future<void> _probe(SavedScanner scanner) async {
+  Future<void> _probe(SavedScanner scanner, {Object? owner}) async {
+    _cancelTrust();
+    _pendingOwner = owner;
     final token = ++_connectToken;
     bool stale() =>
         _disposed ||
@@ -431,9 +448,66 @@ class ScanSession extends ChangeNotifier {
         _trace = null; // A missing debug trace must not block the connection.
       }
       if (stale()) return;
-      final client = _client = _deps.clientFactory(endpoint, _trace?.call);
-      final caps = await client.getScannerElements();
+      var pin = scanner.trustedCertificateSha256;
+      late WsdClient client;
+      late ScannerCapabilities caps;
+      while (true) {
+        client = _client = _deps.clientFactory(
+          endpoint,
+          _trace?.call,
+          pin: pin,
+        );
+        try {
+          caps = await client.getScannerElements();
+          break;
+        } on CertificateChallenge catch (challenge) {
+          if (stale()) return;
+          _closeClient();
+          _setStatus('Waiting for your decision on the scanner certificate.');
+          final request = _trust = _controller.requestTrust(
+            scanner,
+            challenge,
+            owner: _pendingOwner,
+          );
+          final approved = await request.decision;
+          if (identical(_trust, request)) _trust = null;
+          if (stale()) return;
+          if (approved == null) {
+            _caps = null;
+            _phase = SessionPhase.disconnected;
+            _connectFailed = true;
+            final changed = request.kind == TrustKind.changed;
+            _setStatus(
+              changed
+                  ? 'The scanner certificate has changed. It was not trusted. The saved certificate is kept.'
+                  : 'The scanner certificate was not trusted. The scanner stays not reachable.',
+              error: true,
+            );
+            return;
+          }
+          pin = approved;
+        }
+      }
       if (stale()) return;
+      if (pin != scanner.trustedCertificateSha256) {
+        try {
+          if (!await _controller.commitPin(scanner.id, endpoint, pin!)) {
+            _closeClient();
+            _caps = null;
+            _phase = SessionPhase.disconnected;
+            _connectFailed = true;
+            _setStatus('The scanner is not reachable.', error: true);
+            return;
+          }
+        } on ScannerStoreWriteException catch (e) {
+          _closeClient();
+          _caps = null;
+          _phase = SessionPhase.disconnected;
+          _connectFailed = true;
+          _setStatus(e.toString(), error: true);
+          return;
+        }
+      }
       final defaults = ScanSettings.defaults(caps);
       _caps = caps;
       _colorMode = defaults.colorMode;
@@ -452,6 +526,14 @@ class ScanSession extends ChangeNotifier {
       _connectFailed = true;
       if (isLocalNetworkDenied(e)) _retry = _Retry.connect;
       _setStatus(describeError(e), error: true);
+    }
+  }
+
+  void _cancelTrust() {
+    final pending = _trust;
+    if (pending != null) {
+      pending.decline();
+      _trust = null;
     }
   }
 
@@ -507,6 +589,7 @@ class ScanSession extends ChangeNotifier {
     Directory? rawDir;
     ProcessedPage? processed;
     var published = false;
+    var certificateFailed = false;
     String? endStatus;
     var endError = false;
     try {
@@ -573,6 +656,7 @@ class ScanSession extends ChangeNotifier {
       // The session is gone; the finally block removes the files.
     } on Exception catch (e) {
       if (!_disposed) {
+        certificateFailed = e is CertificateChallenge;
         if (isLocalNetworkDenied(e)) {
           _retry = isPreview ? _Retry.preview : _Retry.scan;
         }
@@ -592,7 +676,15 @@ class ScanSession extends ChangeNotifier {
       if (!published) _deleteQuietly(processed?.file);
       _endFileOperation(dir);
       if (!_disposed) {
-        _phase = SessionPhase.ready;
+        if (certificateFailed) {
+          _phase = SessionPhase.disconnected;
+          _caps = null;
+          _connectFailed = true;
+          _retry = null;
+          _closeClient();
+        } else {
+          _phase = SessionPhase.ready;
+        }
         if (endStatus != null) {
           _status = endStatus;
           _statusIsError = endError;
@@ -658,7 +750,11 @@ class ScanSession extends ChangeNotifier {
   /// Builds the files for [options] from the current pages and exports them.
   /// The pages stay in the document.
   Future<void> export(ExportOptions options) async {
-    if (_phase != SessionPhase.ready || _pages.isEmpty) return;
+    if ((_phase != SessionPhase.ready && _phase != SessionPhase.disconnected) ||
+        _pages.isEmpty) {
+      return;
+    }
+    final restorePhase = _phase;
     final snapshot = _pages.snapshot();
     final selected = _pages.selected;
     final chosen =
@@ -710,7 +806,7 @@ class ScanSession extends ChangeNotifier {
       );
       switch (result) {
         case ExportDone(:final where):
-          _phase = SessionPhase.ready;
+          _phase = restorePhase;
           _setStatus(
             where == null
                 ? 'The document was exported. The pages are kept.'
@@ -718,14 +814,14 @@ class ScanSession extends ChangeNotifier {
                       'document to clear them.',
           );
         case ExportDismissed():
-          _phase = SessionPhase.ready;
+          _phase = restorePhase;
           _setStatus('Saving was cancelled. The pages are kept.');
       }
     } on _SessionDisposed {
       // The session is gone; the finally block removes the files.
     } on Exception catch (e) {
       if (!_disposed) {
-        _phase = SessionPhase.ready;
+        _phase = restorePhase;
         final files = options.format == ExportFormat.pdf ? 1 : chosen.length;
         _setStatus(_exportErrorText(e, total: files), error: true);
       }
@@ -749,7 +845,9 @@ class ScanSession extends ChangeNotifier {
 
   /// Drops all pages, the preview and their files. The UI asks first.
   void newDocument() {
-    if (_phase != SessionPhase.ready) return;
+    if (_phase != SessionPhase.ready && _phase != SessionPhase.disconnected) {
+      return;
+    }
     if (_pages.isEmpty && _previewPage == null) return;
     _clearPreview();
     _pages.clear();
@@ -818,6 +916,7 @@ class ScanSession extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _cancelTrust();
     _controller.removeListener(_onControllerChanged);
     _controller.lockReason = () => null;
     _controller.sessionRowState = () => ScannerRowState.notChecked;

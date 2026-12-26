@@ -17,7 +17,8 @@ class WsDiscovery implements ScannerDiscovery {
     String Function()? messageIdFactory,
   }) : _clientFactory =
            clientFactory ??
-           ((endpoint, trace) => WsdClient(endpoint, trace: trace)),
+           ((endpoint, trace, {pin}) =>
+               WsdClient(endpoint, trace: trace, pinnedDigest: pin)),
        _probe = probe ?? wire.WsDiscoveryProbe(deadline: deadline),
        _messageIdFactory = messageIdFactory ?? newMessageId {
     if (maxConcurrentChecks < 1) {
