@@ -7,23 +7,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support.dart';
 
-class MemoryStorage implements ScannerSnapshotStorage {
-  MemoryStorage([this.text]);
-  String? text;
-  bool failWrite = false;
-  int writes = 0;
-
-  @override
-  Future<String?> read() async => text;
-
-  @override
-  Future<void> write(String snapshot) async {
-    if (failWrite) throw StateError('disk full');
-    writes++;
-    text = snapshot;
-  }
-}
-
 final pin = 'ab' * 32;
 
 String snapshot({

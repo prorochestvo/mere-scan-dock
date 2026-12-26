@@ -7,11 +7,12 @@ import 'package:path_provider/path_provider.dart';
 import '../document/document.dart';
 import '../trace.dart';
 import '../wsd/wsd.dart';
-import 'address_store.dart';
 import 'export.dart';
 import 'messages.dart';
 import 'page_list.dart';
 import 'scan_progress.dart';
+import 'scanner_controller.dart';
+import 'scanner_store.dart';
 import 'wakelock.dart';
 
 /// What the session does now. Scan, Preview, Export and New Document run only
@@ -98,7 +99,6 @@ typedef PageProcessor =
 /// Everything the session takes from the platform.
 class SessionDependencies {
   SessionDependencies({
-    required this.store,
     required this.exporter,
     ClientFactory? clientFactory,
     Future<Directory> Function()? tempRoot,
@@ -113,7 +113,6 @@ class SessionDependencies {
        tempRoot = tempRoot ?? getTemporaryDirectory,
        openTrace = openTrace ?? DebugTrace.open;
 
-  final AddressStore store;
   final DocumentExporter exporter;
   final ClientFactory clientFactory;
   final Future<Directory> Function() tempRoot;
@@ -128,17 +127,32 @@ class SessionDependencies {
 /// Scanned pages live in a session directory under the temporary root. The
 /// directory is deleted when a new document starts or the session is disposed.
 class ScanSession extends ChangeNotifier {
-  ScanSession(this._deps) {
+  ScanSession(this._deps, this._controller) {
     _pages.addListener(_notify);
+    _controller.lockReason = _lockReason;
+    _controller.addListener(_onControllerChanged);
+    _boundId = _controller.selected?.id;
   }
 
   final SessionDependencies _deps;
+  final ScannerController _controller;
+
+  /// The id of the scanner this session is connected or connecting to.
+  String? _boundId;
+
+  /// Identifies the latest connection attempt. A result of an older attempt
+  /// is ignored.
+  int _connectToken = 0;
+
+  /// The controller failure the status already shows.
+  String? _reportedError;
+
+  Future<void> _pendingConnect = Future.value();
 
   SessionPhase _phase = SessionPhase.disconnected;
   String _status = 'Enter the scanner address, then connect.';
   bool _statusIsError = false;
   int _statusSerial = 0;
-  String _address = '';
   ScannerCapabilities? _caps;
   String? _colorMode;
   int? _resolution;
@@ -182,7 +196,10 @@ class ScanSession extends ChangeNotifier {
   /// Changes each time the status is set, also to the same text. A screen
   /// keys an error dismissal to it, so a repeated error shows again.
   int get statusSerial => _statusSerial;
-  String get address => _address;
+
+  /// The address of the selected scanner as the user entered it; empty
+  /// without a selection.
+  String get address => _controller.selected?.address ?? '';
   ScannerCapabilities? get capabilities => _caps;
   String? get colorMode => _colorMode;
   int? get resolution => _resolution;
@@ -269,13 +286,12 @@ class ScanSession extends ChangeNotifier {
 
   /// Repeats the action that failed with a local network error.
   ///
-  /// A connect retry uses [address] when given: the user may have edited the
-  /// field since the failure.
-  Future<void> retry({String? address}) {
+  /// A connect retry reconnects to the selected scanner.
+  Future<void> retry() {
     final action = _retry;
     if (busy || action == null) return Future.value();
     return switch (action) {
-      _Retry.connect => connect(address ?? _address),
+      _Retry.connect => connect(),
       _Retry.scan => scanNextPage(),
       _Retry.preview => preview(),
     };
@@ -287,19 +303,6 @@ class ScanSession extends ChangeNotifier {
       _phase == SessionPhase.connecting ||
       _phase == SessionPhase.scanning ||
       _phase == SessionPhase.saving;
-
-  /// Loads the remembered address.
-  Future<void> restoreAddress() async {
-    try {
-      final saved = await _deps.store.load();
-      if (saved != null && saved.isNotEmpty && _address.isEmpty) {
-        _address = saved;
-        _notify();
-      }
-    } on Object {
-      // A missing remembered address is not an error.
-    }
-  }
 
   void setColorMode(String value) {
     if (_caps?.colorModes.contains(value) ?? false) {
@@ -320,17 +323,84 @@ class ScanSession extends ChangeNotifier {
     _notify();
   }
 
-  /// Probes [input] with `GetScannerElements` and remembers it on success.
-  Future<void> connect(String input) async {
-    if (busy) return;
-    _address = input.trim();
-    final Uri endpoint;
+  /// Why the selected scanner cannot change now, or null when it can.
+  String? _lockReason() {
+    if (!_pages.isEmpty) return 'Start a new document to change the scanner.';
+    if (busy) return 'Wait until the scanner is idle to change it.';
+    return null;
+  }
+
+  /// Saves [input], selects it and connects to it. A problem with the address,
+  /// the selection lock or the write shows as an error status.
+  Future<void> connectAddress(String input) async {
     try {
-      endpoint = scannerEndpoint(_address);
+      await _controller.addAndSelect(input);
     } on FormatException catch (e) {
       _setStatus(e.message, error: true);
       return;
+    } on ScannerChangeBlocked catch (e) {
+      _setStatus(e.reason, error: true);
+      return;
+    } on ScannerStoreWriteException catch (e) {
+      _setStatus(e.toString(), error: true);
+      return;
     }
+    await connect();
+  }
+
+  /// The selection changed: drop the old connection and connect to the new
+  /// scanner, or show that none is selected.
+  void _onControllerChanged() {
+    if (_disposed) return;
+    final selected = _controller.selected;
+    if (selected?.id == _boundId) {
+      final error = _controller.error;
+      if (error != null && error != _reportedError) {
+        _setStatus(error, error: true);
+      } else {
+        _notify();
+      }
+      _reportedError = error;
+      return;
+    }
+    _boundId = selected?.id;
+    _connectToken++;
+    _clearPreview();
+    _closeClient();
+    _caps = null;
+    _retry = null;
+    _phase = SessionPhase.disconnected;
+    if (selected == null) {
+      _setStatus('No scanner. Add a scanner to start.');
+      return;
+    }
+    unawaited(_connectTo(selected));
+  }
+
+  /// Probes the selected scanner with `GetScannerElements`. Waits for the
+  /// attempt that already runs.
+  Future<void> connect() {
+    if (_phase == SessionPhase.connecting) return _pendingConnect;
+    if (busy) return Future.value();
+    final selected = _controller.selected;
+    if (selected == null) {
+      _setStatus('No scanner. Add a scanner to start.', error: true);
+      return Future.value();
+    }
+    return _connectTo(selected);
+  }
+
+  Future<void> _connectTo(SavedScanner scanner) =>
+      _pendingConnect = _probe(scanner);
+
+  Future<void> _probe(SavedScanner scanner) async {
+    final token = ++_connectToken;
+    bool stale() =>
+        _disposed ||
+        token != _connectToken ||
+        _controller.selected?.id != scanner.id;
+    final endpoint = scanner.endpoint;
+    _boundId = scanner.id;
     _host = endpoint.host;
     _phase = SessionPhase.connecting;
     _retry = null;
@@ -342,11 +412,11 @@ class ScanSession extends ChangeNotifier {
       } on Exception {
         _trace = null; // A missing debug trace must not block the connection.
       }
-      if (_disposed) return;
+      if (stale()) return;
       final client = _client = _deps.clientFactory(endpoint, _trace?.call);
       final caps = await client.getScannerElements();
+      if (stale()) return;
       final defaults = ScanSettings.defaults(caps);
-      if (_disposed) return;
       _caps = caps;
       _colorMode = defaults.colorMode;
       final usable = usableResolutions(caps);
@@ -355,12 +425,8 @@ class ScanSession extends ChangeNotifier {
           : usable.first;
       _phase = SessionPhase.ready;
       _setStatus('Connected. Place a sheet on the glass, then scan.');
-      try {
-        await _deps.store.save(_address);
-      } on Object {
-        // The scan works without a remembered address.
-      }
     } on Exception catch (e) {
+      if (stale()) return;
       _caps = null;
       _closeClient();
       _phase = SessionPhase.disconnected;
@@ -732,6 +798,8 @@ class ScanSession extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _controller.removeListener(_onControllerChanged);
+    _controller.lockReason = () => null;
     _progressTimer?.cancel();
     _progressTimer = null;
     final client = _client;

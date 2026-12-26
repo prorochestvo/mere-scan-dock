@@ -36,13 +36,14 @@ void main() {
 
   Future<void> connect() async {
     // The fake listens on /scanner at its own port; a bare host:port gives it.
-    await h.session.connect(address());
+    await h.connect(address());
     expect(h.session.phase, SessionPhase.ready, reason: h.session.status);
   }
 
   test('connect remembers the address and offers the HP defaults', () async {
     await connect();
-    expect(h.store.value, address());
+    expect(h.controller.selected?.address, address());
+    expect(h.storage.text, isNotNull);
     expect(h.session.colorMode, 'Grayscale8');
     expect(h.session.resolution, 150);
   });
@@ -190,7 +191,7 @@ void main() {
           FlakyScan(e, const SocketException('x', osError: OSError('', 65))),
     );
     addTearDown(failing.session.dispose);
-    await failing.session.connect(address());
+    await failing.connect(address());
     await failing.session.scanNextPage();
     expect(failing.session.canRetry, isTrue);
     expect(failing.session.localNetworkDenied, isTrue);
@@ -232,18 +233,18 @@ void main() {
   });
 
   test('an invalid address sets an error and does not connect', () async {
-    await h.session.connect('host:99999');
+    await h.connect('host:99999');
     expect(h.session.phase, SessionPhase.disconnected);
     expect(h.session.statusIsError, isTrue);
     expect(h.session.status, contains('port'));
-    expect(h.store.value, isNull);
+    expect(h.controller.scanners, isEmpty);
   });
 
   test('an unreachable endpoint differs from a non-WS-Scan endpoint', () async {
     final closed = await FakeScanner.start();
     final port = closed.endpoint.port;
     await closed.close();
-    await h.session.connect('127.0.0.1:$port');
+    await h.connect('127.0.0.1:$port');
     expect(h.session.status, contains('Cannot reach the scanner'));
 
     final web = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -253,11 +254,14 @@ void main() {
         ..write('<html>hello</html>')
         ..close();
     });
-    await h.session.connect('127.0.0.1:${web.port}');
+    final webAddress = '127.0.0.1:${web.port}';
+    await h.connect(webAddress);
     await web.close(force: true);
     expect(h.session.status, contains('not look like a WS-Scan scanner'));
     expect(h.session.phase, SessionPhase.disconnected);
-    expect(h.store.value, isNull);
+    // A scanner is saved before it is checked, so both stay in the list.
+    expect(h.controller.scanners, hasLength(2));
+    expect(h.controller.selected?.address, webAddress);
   });
 
   test('disposing the session deletes its temporary files', () async {
@@ -267,19 +271,12 @@ void main() {
     expect(h.leftovers(), isEmpty);
   });
 
-  test('restoreAddress loads the remembered address', () async {
-    final s = SessionHarness(root, store: MemoryStore('192.0.2.10'));
-    await s.session.restoreAddress();
-    expect(s.session.address, '192.0.2.10');
-    s.session.dispose();
-  });
-
   test('a temporary root that does not exist yet is created', () async {
     // On macOS, path_provider returns Caches/<bundle id> without creating it.
     final missing = Directory('${root.path}/not-created/yet');
     final local = SessionHarness(root, tempRoot: () async => missing);
     addTearDown(local.session.dispose);
-    await local.session.connect(address());
+    await local.connect(address());
     await local.session.scanNextPage();
     expect(local.session.pageCount, 1, reason: local.session.status);
   });
@@ -294,7 +291,7 @@ void main() {
           return root;
         },
       );
-      await s.session.connect(address());
+      await s.connect(address());
       final scan = s.session.scanNextPage();
       await s.session.cancel();
       gate.complete();
@@ -330,7 +327,7 @@ void main() {
               return processed;
             },
       );
-      await s.session.connect(address());
+      await s.connect(address());
       final scan = s.session.scanNextPage();
       await started.future;
       await s.session.cancel();
@@ -348,7 +345,7 @@ void main() {
       () async {
         final gated = GatedExporter();
         final s = SessionHarness(root, exporter: gated);
-        await s.session.connect(address());
+        await s.connect(address());
         await s.session.scanNextPage();
         final done = s.session.exportPdf();
         await gated.started.future;
@@ -363,7 +360,7 @@ void main() {
     test('dispose before the exporter starts skips the export', () async {
       final gated = GatedExporter();
       final s = SessionHarness(root, exporter: gated);
-      await s.session.connect(address());
+      await s.connect(address());
       await s.session.scanNextPage();
       final done = s.session.exportPdf();
       s.session.dispose();
@@ -381,7 +378,7 @@ void main() {
           return root;
         },
       );
-      await s.session.connect(address());
+      await s.connect(address());
       final scan = s.session.scanNextPage();
       s.session.dispose();
       gate.complete();
@@ -400,7 +397,7 @@ void main() {
           tempRoot: () async => GatedDirectory(root, holder),
           clientFactory: (e, t) => client = CountingClient(e),
         );
-        await s.session.connect(address());
+        await s.connect(address());
         await s.session.scanNextPage();
         expect(client!.scans, 1);
         final gate = Completer<void>();
@@ -437,7 +434,7 @@ void main() {
               );
             },
       );
-      await s.session.connect(address());
+      await s.connect(address());
       final scan = s.session.scanNextPage();
       await client!.returned.future;
       s.session.dispose();
@@ -479,7 +476,7 @@ void main() {
           return WsdClient(e, trace: t);
         },
       );
-      final connecting = s.session.connect(address());
+      final connecting = s.connect(address());
       s.session.dispose();
       gate.complete();
       await connecting;
@@ -492,7 +489,7 @@ void main() {
       root,
       openTrace: () async => throw const FileSystemException('no space'),
     );
-    await s.session.connect(address());
+    await s.connect(address());
     expect(s.session.phase, SessionPhase.ready, reason: s.session.status);
     s.session.dispose();
   });
@@ -548,7 +545,7 @@ void main() {
             FlakyScan(e, const SocketException('x', osError: OSError('', 65))),
       );
       addTearDown(failing.session.dispose);
-      await failing.session.connect(address());
+      await failing.connect(address());
       await failing.session.preview();
       expect(failing.session.canRetry, isTrue);
       expect(failing.session.localNetworkDenied, isTrue);
@@ -581,7 +578,7 @@ void main() {
         clientFactory: (e, t) => client = StagedClient(e),
       );
       addTearDown(p.session.dispose);
-      await p.session.connect(address());
+      await p.connect(address());
     });
 
     Future<void> ticks() => Future<void>.delayed(
@@ -654,7 +651,7 @@ void main() {
       final gated = GatedExporter();
       final s = SessionHarness(root, exporter: gated);
       addTearDown(s.session.dispose);
-      await s.session.connect(address());
+      await s.connect(address());
       await s.session.scanNextPage();
       final done = s.session.exportPdf();
       await gated.started.future;
@@ -688,7 +685,7 @@ void main() {
       rec = RecordingExporter();
       e = SessionHarness(root, exporter: rec);
       addTearDown(e.session.dispose);
-      await e.session.connect(address());
+      await e.connect(address());
       await e.session.scanNextPage();
       await e.session.scanNextPage();
     });

@@ -59,11 +59,7 @@ void main() {
     fake = await FakeScanner.start();
     root = await Directory.systemTemp.createTemp('ios-ui-test-');
     exporter = RecordingExporter();
-    h = SessionHarness(
-      root,
-      store: MemoryStore('192.0.2.10'),
-      exporter: exporter,
-    );
+    h = SessionHarness(root, exporter: exporter);
     launched = [];
   });
 
@@ -135,20 +131,16 @@ void main() {
     expect(h.session.phase, SessionPhase.disconnected);
   });
 
-  screenTest('connect in the settings sheet, then the pill shows the mode', (
-    t,
-  ) async {
+  screenTest('the settings sheet shows the saved address, then the pill shows '
+      'the mode', (t) async {
+    final saved = '127.0.0.1:${fake.endpoint.port}';
+    h = SessionHarness(root, store: MemoryStore(saved), exporter: exporter);
+    await t.runAsync(h.controller.start);
     await pumpScreen(t);
     await t.tap(find.byKey(const Key('settings-button')));
     await t.pumpAndSettle();
     final field = t.widget<TextField>(find.byKey(const Key('address')));
-    expect(field.controller!.text, '192.0.2.10');
-    await t.enterText(
-      find.byKey(const Key('address')),
-      '127.0.0.1:${fake.endpoint.port}',
-    );
-    await t.pump();
-    await t.tap(find.byKey(const Key('connect')));
+    expect(field.controller!.text, saved);
     await until(t, () => h.session.capabilities != null);
     await t.tap(find.byKey(const Key('settings-done')));
     await t.pumpAndSettle();
@@ -205,8 +197,14 @@ void main() {
       await t.pumpAndSettle();
       await t.enterText(find.byKey(const Key('address')), '127.0.0.1:1');
       await t.pump();
+      final serial = h.session.statusSerial;
       await t.tap(find.byKey(const Key('connect')));
-      await until(t, () => h.session.phase == SessionPhase.disconnected);
+      await until(
+        t,
+        () =>
+            h.session.statusSerial > serial + 1 &&
+            h.session.phase == SessionPhase.disconnected,
+      );
       await t.tap(find.byKey(const Key('settings-done')));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('error-card')), findsOneWidget);
@@ -417,7 +415,7 @@ void main() {
     await t.enterText(find.byKey(const Key('address')), '127.0.0.1:1');
     await t.pump();
     await t.tap(find.byKey(const Key('connect')));
-    await until(t, () => h.session.phase == SessionPhase.disconnected);
+    await until(t, () => h.session.statusIsError);
     await t.tap(find.byKey(const Key('settings-done')));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('error-card')), findsOneWidget);
@@ -433,11 +431,10 @@ void main() {
   ) async {
     final denied = SessionHarness(
       root,
-      store: MemoryStore('192.0.2.10'),
       clientFactory: (e, _) => DeniedClient(e),
     );
     await pumpScreen(t, harness: denied);
-    await t.runAsync(() => denied.session.connect('192.0.2.10'));
+    await t.runAsync(() => denied.connect('192.0.2.10'));
     await t.pump();
     expect(find.text('Local network access may be denied'), findsOneWidget);
     expect(find.textContaining('Settings > Privacy'), findsOneWidget);
@@ -465,7 +462,7 @@ void main() {
         ),
       ),
     );
-    await t.runAsync(() => denied.session.connect('192.0.2.10'));
+    await t.runAsync(() => denied.connect('192.0.2.10'));
     await t.pump();
     await t.tap(find.text('Open Settings'));
     await t.pump();

@@ -100,7 +100,7 @@ void main() {
       clientFactory: clientFactory,
     );
     addTearDown(h.session.dispose);
-    await h.session.connect(address());
+    await h.connect(address());
     return h;
   }
 
@@ -127,7 +127,7 @@ void main() {
     test('connect keeps a Retry that connects again', () async {
       final h = SessionHarness(root, clientFactory: _failFirst(_socket(65)));
       addTearDown(h.session.dispose);
-      await h.session.connect(address());
+      await h.connect(address());
       expect(h.session.phase, SessionPhase.disconnected);
       expect(h.session.status, localNetworkDeniedMessage);
       expect(h.session.canRetry, isTrue);
@@ -162,7 +162,7 @@ void main() {
         ),
       );
       addTearDown(h.session.dispose);
-      await h.session.connect(address());
+      await h.connect(address());
       client!.failures = 1;
       await h.session.scanNextPage();
       expect(h.session.status, localNetworkDeniedMessage);
@@ -171,12 +171,14 @@ void main() {
       expect(h.session.pageCount, 1, reason: h.session.status);
     });
 
-    test('a connect retry uses the address that is passed', () async {
+    test('a connect retry reconnects to the selected scanner', () async {
       final h = SessionHarness(root, clientFactory: _failFirst(_socket(65)));
       addTearDown(h.session.dispose);
-      await h.session.connect('127.0.0.1:1');
+      await h.connect(address());
       expect(h.session.canRetry, isTrue);
-      await h.session.retry(address: address());
+      final id = h.controller.selectedScannerId;
+      await h.session.retry();
+      expect(h.controller.selectedScannerId, id);
       expect(h.session.address, address());
       expect(h.session.phase, SessionPhase.ready, reason: h.session.status);
     });
@@ -189,7 +191,7 @@ void main() {
             client = FlakyClient(e, _socket(51), failures: 0),
       );
       addTearDown(h.session.dispose);
-      await h.session.connect(address());
+      await h.connect(address());
       client!.failures = 1;
       await h.session.scanNextPage();
       expect(h.session.status, localNetworkDeniedMessage);
@@ -403,7 +405,7 @@ void main() {
               },
         );
         addTearDown(h.session.dispose);
-        await h.session.connect(address());
+        await h.connect(address());
         final scan = h.session.scanNextPage();
         await started.future;
         await h.session.stopForBackground();
@@ -511,9 +513,13 @@ void main() {
       ClientFactory? clientFactory,
     }) async {
       final h = SessionHarness(root, clientFactory: clientFactory);
-      addTearDown(h.session.dispose);
+      h.session.dispose(); // The app builds its own session.
       await t.pumpWidget(
-        MereScanApp(dependencies: h.deps, layout: AppLayout.mac),
+        MereScanApp(
+          dependencies: h.deps,
+          layout: AppLayout.mac,
+          controller: h.controller,
+        ),
       );
       await t.pump();
       await t.enterText(find.byKey(const Key('address')), address());
@@ -552,16 +558,14 @@ void main() {
       expect(find.text('Retry'), findsNothing);
     });
 
-    screenTest('Retry connects with the edited address', (t) async {
+    screenTest('Retry reconnects to the selected scanner, not the field', (
+      t,
+    ) async {
       await pump(t, clientFactory: _failFirst(_socket(65)));
       await t.enterText(find.byKey(const Key('address')), '127.0.0.1:1');
       await t.tap(find.text('Retry'));
-      // The old address would connect; the edited one is refused.
-      await until(
-        t,
-        () => t.any(find.textContaining('Cannot reach the scanner')),
-      );
-      expect(connected(t), isFalse);
+      await until(t, () => connected(t));
+      expect(find.textContaining('Cannot reach the scanner'), findsNothing);
     });
 
     screenTest('pausing the app stops the scan', (t) async {
