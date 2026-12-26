@@ -109,3 +109,27 @@ jobs:
           pod --version
       - name: flutter build ios --release --no-codesign
         run: flutter build ios --release --no-codesign
+
+  android-build:
+    name: android-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Record toolchain
+        run: |
+          flutter --version
+          java -version
+      - name: flutter build appbundle --release (unsigned)
+        run: flutter build appbundle --release -Pmerescan.ciUnsigned=true

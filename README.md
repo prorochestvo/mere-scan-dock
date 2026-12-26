@@ -40,6 +40,7 @@ Prerequisites:
 
 - Flutter 3.41.2 (stable)
 - Xcode 26 and CocoaPods for macOS and iOS builds
+- JDK 17 and the Android SDK for Android builds
 
 Run the checks (format, analysis, tests):
 
@@ -52,6 +53,21 @@ Build for macOS or iOS:
 ```sh
 flutter build macos --release
 flutter build ios --release --no-codesign
+```
+
+Build the Android App Bundle without signing (compile check):
+
+```sh
+flutter build appbundle --release -Pmerescan.ciUnsigned=true
+```
+
+Build the signed Android App Bundle for a release tag. `<signing-dir>` is a private
+directory outside the repository. It holds `upload.jks` and `signing.env`
+(`KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`). A release build without signing inputs
+fails.
+
+```sh
+.agents/scripts/build-android-release.sh <tag> <signing-dir>
 ```
 
 ## Support
