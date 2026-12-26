@@ -208,6 +208,7 @@ void main() {
 
   group('ScannerChip', () {
     test('label per state', () {
+      expect(ScannerChip.label(ScannerState.noScanner, 'HP'), 'No scanner');
       expect(
         ScannerChip.label(ScannerState.notConnected, 'HP'),
         'Not connected',

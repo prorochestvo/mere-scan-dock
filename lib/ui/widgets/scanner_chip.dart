@@ -3,7 +3,14 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 
 /// State shown by [ScannerChip].
-enum ScannerState { notConnected, connecting, ready, scanning, notReachable }
+enum ScannerState {
+  noScanner,
+  notConnected,
+  connecting,
+  ready,
+  scanning,
+  notReachable,
+}
 
 /// A dot and a text that tell the state of the scanner connection.
 class ScannerChip extends StatelessWidget {
@@ -16,6 +23,7 @@ class ScannerChip extends StatelessWidget {
 
   static Color dotColor(ScannerState state, ScanColors colors) =>
       switch (state) {
+        ScannerState.noScanner => colors.muted.withValues(alpha: 0.5),
         ScannerState.notConnected => colors.muted,
         ScannerState.connecting => warnColor,
         ScannerState.ready => okColor,
@@ -25,13 +33,17 @@ class ScannerChip extends StatelessWidget {
 
   static String label(ScannerState state, String? name) {
     final label = switch (state) {
+      ScannerState.noScanner => 'No scanner',
       ScannerState.notConnected => 'Not connected',
       ScannerState.connecting => 'Connecting',
       ScannerState.ready => 'Ready',
       ScannerState.scanning => 'Scanning',
       ScannerState.notReachable => 'Not reachable',
     };
-    if (name == null || name.isEmpty || state == ScannerState.notConnected) {
+    if (name == null ||
+        name.isEmpty ||
+        state == ScannerState.notConnected ||
+        state == ScannerState.noScanner) {
       return label;
     }
     return '$name · $label';

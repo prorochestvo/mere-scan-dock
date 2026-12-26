@@ -249,15 +249,6 @@ class ScannerController extends ChangeNotifier {
     _notify();
   }
 
-  /// Asks the surfaces to show the Scanners window when no scanner is saved.
-  void requestScannersIfEmpty() {
-    if (loaded && scanners.isEmpty && !_scannersRequested) {
-      _scannersRequested = true;
-      _opened();
-      _notify();
-    }
-  }
-
   /// Asks the surfaces to show the Scanners window.
   void requestScanners() {
     if (_scannersRequested) return;
@@ -473,6 +464,9 @@ class ScannerController extends ChangeNotifier {
       // A search that fails to stop has no result to keep.
     }
   }
+
+  /// Cancels the active discovery search and keeps its resulting state.
+  Future<void> cancelSearch() => _stopSearch();
 
   void _startCheck(SavedScanner scanner) {
     if (_disposed) return;

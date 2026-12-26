@@ -155,6 +155,8 @@ void main() {
       expect(find.byKey(const Key('manage-scanners')), findsNothing);
       expect(h.controller.scannersRequested, isFalse);
       expect(discovery.searches, 0);
+      expect(find.text('No scanner'), findsOneWidget);
+      expect(find.text('Not connected'), findsNothing);
       expect(find.text('Add a scanner to start.'), findsOneWidget);
       expect(
         find.text('No scanner. Find or add a scanner to start.'),

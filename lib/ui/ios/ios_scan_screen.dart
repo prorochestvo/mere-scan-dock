@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../scan_session.dart';
+import '../scanner_controller.dart';
 import '../theme.dart';
 import '../widgets/error_card.dart';
 import '../widgets/page_strip.dart';
@@ -13,6 +14,7 @@ import '../widgets/progress_view.dart';
 import '../widgets/scanner_chip.dart';
 import 'export_sheet.dart';
 import 'settings_sheet.dart';
+import 'scanners_page.dart';
 
 /// Opens [uri]; returns false when it could not be opened.
 typedef UriLauncher = Future<bool> Function(Uri uri);
@@ -34,11 +36,13 @@ class IosScanScreen extends StatefulWidget {
   const IosScanScreen({
     super.key,
     required this.session,
+    required this.controller,
     this.exportKey,
     this.launcher = _launch,
   });
 
   final ScanSession session;
+  final ScannerController controller;
 
   /// Key of the Export button. The share sheet anchors to its render box.
   final GlobalKey? exportKey;
@@ -56,6 +60,8 @@ class _IosScanScreenState extends State<IosScanScreen> {
   /// The status serial of the error the user dismissed; the card stays
   /// hidden for that error only.
   int? _dismissed;
+  Route<void>? _scannersRoute;
+  bool _routeSyncScheduled = false;
 
   ScanSession get _s => widget.session;
 
@@ -63,7 +69,46 @@ class _IosScanScreenState extends State<IosScanScreen> {
   void initState() {
     super.initState();
     _s.addListener(_fillAddress);
+    widget.controller.addListener(_scannersChanged);
     _fillAddress();
+  }
+
+  void _scannersChanged() {
+    if (_routeSyncScheduled) return;
+    _routeSyncScheduled = true;
+    scheduleMicrotask(() {
+      _routeSyncScheduled = false;
+      if (mounted) _syncScannersRoute();
+    });
+  }
+
+  void _syncScannersRoute() {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    if (widget.controller.scannersRequested) {
+      if (_scannersRoute != null || !mounted) return;
+      final route = MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => ScannersPage(
+          session: _s,
+          controller: widget.controller,
+          launcher: widget.launcher,
+        ),
+      );
+      _scannersRoute = route;
+      unawaited(
+        navigator.push(route).whenComplete(() {
+          if (!mounted) return;
+          _scannersRoute = null;
+          if (widget.controller.scannersRequested) {
+            widget.controller.dismissScanners();
+          }
+        }),
+      );
+    } else {
+      final route = _scannersRoute;
+      _scannersRoute = null;
+      if (route != null && route.isActive) navigator.removeRoute(route);
+    }
   }
 
   /// Shows the selected scanner address once, when the field is still empty.
@@ -77,6 +122,7 @@ class _IosScanScreenState extends State<IosScanScreen> {
   @override
   void dispose() {
     _s.removeListener(_fillAddress);
+    widget.controller.removeListener(_scannersChanged);
     _address.dispose();
     super.dispose();
   }
@@ -193,13 +239,17 @@ class _IosScanScreenState extends State<IosScanScreen> {
     );
   }
 
-  ScannerState get _scannerState => switch (_s.phase) {
-    SessionPhase.connecting => ScannerState.connecting,
-    SessionPhase.scanning => ScannerState.scanning,
-    SessionPhase.ready || SessionPhase.saving => ScannerState.ready,
-    SessionPhase.disconnected =>
-      _s.statusIsError ? ScannerState.notReachable : ScannerState.notConnected,
-  };
+  ScannerState get _scannerState => widget.controller.selected == null
+      ? ScannerState.noScanner
+      : switch (_s.phase) {
+          SessionPhase.connecting => ScannerState.connecting,
+          SessionPhase.scanning => ScannerState.scanning,
+          SessionPhase.ready || SessionPhase.saving => ScannerState.ready,
+          SessionPhase.disconnected =>
+            _s.statusIsError
+                ? ScannerState.notReachable
+                : ScannerState.notConnected,
+        };
 
   String? get _modeLine {
     final mode = _s.colorMode;
@@ -214,13 +264,15 @@ class _IosScanScreenState extends State<IosScanScreen> {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: Semantics(
         button: true,
-        label: 'Scanner settings',
+        label: widget.controller.selected == null
+            ? 'No scanner. Add a scanner.'
+            : 'Scanner settings',
         excludeSemantics: true,
-        onTap: _openScanSettings,
+        onTap: _pillTap,
         child: GestureDetector(
           key: const Key('scanner-pill'),
           behavior: HitTestBehavior.opaque,
-          onTap: _openScanSettings,
+          onTap: _pillTap,
           child: Row(
             children: [
               Flexible(
@@ -241,6 +293,20 @@ class _IosScanScreenState extends State<IosScanScreen> {
         ),
       ),
     );
+  }
+
+  void _pillTap() {
+    if (widget.controller.selected == null) {
+      _openScanners();
+    } else {
+      _openScanSettings();
+    }
+  }
+
+  void _openScanners() {
+    widget.controller.requestScanners();
+    _routeSyncScheduled = false;
+    _syncScannersRoute();
   }
 
   Widget _errorCard() {
@@ -330,6 +396,31 @@ class _IosScanScreenState extends State<IosScanScreen> {
               icon: const Icon(Icons.rotate_right),
               onPressed: () => _s.rotate(selected),
             ),
+          ),
+        ],
+      );
+    } else if (widget.controller.selected == null && _s.pageCount == 0) {
+      content = Column(
+        key: const Key('empty-stage'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(CupertinoIcons.viewfinder, size: 42, color: colors.muted),
+          const SizedBox(height: 14),
+          const Text(
+            'No scanner yet',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Find a scanner on this network or enter its address.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: colors.muted),
+          ),
+          const SizedBox(height: 14),
+          FilledButton(
+            key: const Key('add-scanner'),
+            onPressed: _openScanners,
+            child: const Text('Add Scanner'),
           ),
         ],
       );

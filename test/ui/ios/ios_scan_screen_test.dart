@@ -88,6 +88,7 @@ void main() {
         theme: lightTheme(),
         home: IosScanScreen(
           session: used.session,
+          controller: used.controller,
           launcher: (uri) async {
             launched.add(uri);
             return true;
@@ -123,7 +124,7 @@ void main() {
   ) async {
     await pumpScreen(t);
     expect(find.text('Scan'), findsOneWidget);
-    expect(find.text('Not connected'), findsOneWidget);
+    expect(find.text('No scanner'), findsOneWidget);
     expect(find.byKey(const Key('new-document')), findsNothing);
     expect(find.byKey(const Key('empty-stage')), findsOneWidget);
     // Scan, Preview and Export are disabled until a scanner is connected.
@@ -458,6 +459,7 @@ void main() {
         theme: lightTheme(),
         home: IosScanScreen(
           session: denied.session,
+          controller: denied.controller,
           launcher: (_) async => throw StateError('no handler'),
         ),
       ),

@@ -90,19 +90,37 @@ void main() {
       },
     );
 
-    test('an empty store requests the Scanners surface; dismissing leaves '
-        'the session usable', () async {
+    test('dismissing leaves the session usable', () async {
       final h = harness();
       await h.controller.start();
       expect(h.controller.scannersRequested, isFalse);
-      h.controller.requestScannersIfEmpty();
-      expect(h.controller.scannersRequested, isTrue);
+      h.controller.requestScanners();
       h.controller.dismissScanners();
-      expect(h.controller.scannersRequested, isFalse);
       expect(h.session.phase, SessionPhase.disconnected);
       await h.connect(a());
       expect(h.session.phase, SessionPhase.ready, reason: h.session.status);
     });
+
+    test('start never requests the Scanners surface', () async {
+      final h = harness();
+      await h.controller.start();
+      expect(h.controller.scannersRequested, isFalse);
+    });
+
+    test(
+      'cancelSearch cancels the active search and leaves searching state',
+      () async {
+        final discovery = _FakeDiscovery();
+        final h = harness(discovery: discovery);
+        await h.controller.start();
+        h.controller.requestScanners();
+        expect(h.controller.discoveryState, DiscoveryState.searching);
+        expect(discovery.searches.single.cancelled, isFalse);
+        await h.controller.cancelSearch();
+        expect(discovery.searches.single.cancelled, isTrue);
+        expect(h.controller.discoveryState, isNot(DiscoveryState.searching));
+      },
+    );
 
     test('Find Scanners opens the window; an open window searches again; '
         'Add by Address keeps a serial until dismissed', () async {
@@ -124,14 +142,6 @@ void main() {
       expect(h.controller.addAddressRequest, 2);
       expect(h.controller.scannersRequested, isTrue);
       expect(discovery.searches, hasLength(3));
-    });
-
-    test('a saved selection requests no surface', () async {
-      final h = harness(store: MemoryStore(a()));
-      await h.controller.start();
-      h.controller.requestScannersIfEmpty();
-      expect(h.controller.scannersRequested, isFalse);
-      await h.session.connect();
     });
   });
 

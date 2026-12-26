@@ -1,12 +1,36 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:merescan/ui/app.dart';
+import 'package:merescan/ui/discovery/discovery.dart';
 import 'package:merescan/ui/scanner_controller.dart';
 
 import '../wsd/fake_scanner.dart';
 import 'support.dart';
+
+class _AppDiscovery implements ScannerDiscovery {
+  final searches = <_AppSearch>[];
+  @override
+  DiscoverySearch search() {
+    final search = _AppSearch();
+    searches.add(search);
+    return search;
+  }
+}
+
+class _AppSearch implements DiscoverySearch {
+  final _events = StreamController<DiscoveryEvent>.broadcast();
+  bool cancelled = false;
+  @override
+  Stream<DiscoveryEvent> get events => _events.stream;
+  @override
+  Future<void> cancel() async {
+    cancelled = true;
+    await _events.close();
+  }
+}
 
 void main() {
   late FakeScanner fake;
@@ -97,6 +121,41 @@ void main() {
     await t.pumpAndSettle();
     await until(t, () => addressText(t) == '192.0.2.10');
   }, remembered: () => '192.0.2.10');
+
+  testWidgets(
+    'iOS empty start stays closed and pause cancels Scanners search',
+    (t) async {
+      final discovery = _AppDiscovery();
+      final controller = ScannerController(
+        storage: MemoryStorage(),
+        legacy: MemoryStore(),
+        discovery: discovery,
+      );
+      addTearDown(controller.dispose);
+      t.view.physicalSize = const Size(390, 844);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        MereScanApp(
+          dependencies: h.deps,
+          layout: AppLayout.ios,
+          controller: controller,
+        ),
+      );
+      await t.pump();
+      await t.pump();
+      expect(controller.scannersRequested, isFalse);
+      expect(find.text('Scanners'), findsNothing);
+      controller.requestScanners();
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(discovery.searches, hasLength(1));
+      expect(find.text('Scanners'), findsOneWidget);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await until(t, () => discovery.searches.single.cancelled);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
 
   appTest(
     'two pages then Save As builds a two-page PDF',
