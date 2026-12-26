@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>MereScan — design sketch v3: scanner list in the main window</title>
+<style>
+  :root {
+    --bg: #ececef; --win: #ffffff; --side: #f5f5f7; --line: #d9d9de; --text: #1d1d1f;
+    --muted: #6e6e73; --accent: #0a84ff; --accent-soft: #e5f0ff; --ok: #30d158; --warn: #ff9f0a;
+    --danger: #ff453a; --toolbar: #f6f6f8; --stage: #e9e9ed; --statusbar: #fafafa;
+    --control: #ffffff; --hover: rgba(0,0,0,.04); --err-fill: #fff4e5; --err-line: #ffd8a8;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  }
+  html[data-theme="dark"] {
+    --bg: #111113; --win: #1e1e1e; --side: #2c2c2e; --line: #3a3a3c; --text: #f5f5f7;
+    --muted: #98989d; --accent-soft: #10284a; --toolbar: #2a2a2c; --stage: #1c1c1e;
+    --statusbar: #242426; --control: #3a3a3c; --hover: rgba(255,255,255,.05);
+    --err-fill: #3a2a12; --err-line: #6b4a12;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); padding: 28px 32px 60px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 14px; margin: 36px 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  p.lead, ul.notes { color: var(--muted); max-width: 980px; font-size: 14px; line-height: 1.5; margin: 0 0 8px; }
+  .theme { position: fixed; top: 16px; right: 20px; }
+  .theme button { font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--control); color: var(--text); cursor: pointer; }
+  .frame-title { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+  .frame-title span { color: var(--muted); font-weight: 400; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(700px, 1fr)); gap: 28px; }
+
+  .win { width: 700px; height: 440px; background: var(--win); border-radius: 10px; border: 1px solid var(--line);
+         box-shadow: 0 10px 30px rgba(0,0,0,.18); overflow: hidden; display: flex; flex-direction: column; font-size: 13px; }
+  .titlebar { height: 28px; display: flex; align-items: center; gap: 7px; padding: 0 10px; background: var(--toolbar); }
+  .titlebar i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+  .titlebar .t { margin-left: 8px; font-weight: 600; color: var(--muted); font-size: 12px; }
+  .toolbar { height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--toolbar); border-bottom: 1px solid var(--line); }
+  .toolbar .brand { font-weight: 700; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; }
+  .spacer { flex: 1; }
+  .btn { padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--control); font-size: 12px; color: var(--text); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.off { opacity: .4; }
+  .body { flex: 1; display: flex; min-height: 0; }
+  .stage { flex: 1; background: var(--stage); display: flex; align-items: center; justify-content: center; color: var(--muted); flex-direction: column; gap: 10px; text-align: center; padding: 20px; }
+  .side { width: 250px; background: var(--side); border-left: 1px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .sect { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: .05em; text-transform: uppercase; display: flex; align-items: center; }
+  .sect .gear { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--accent); cursor: default; }
+  .statusbar { height: 26px; display: flex; align-items: center; padding: 0 12px; border-top: 1px solid var(--line); background: var(--statusbar); color: var(--muted); font-size: 12px; }
+
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  .ok { background: var(--ok); } .warn { background: var(--warn); } .bad { background: var(--danger); } .none { background: var(--muted); opacity: .6; }
+  .list { border: 1px solid var(--line); border-radius: 8px; background: var(--win); overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  .row .name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .sub { font-size: 11px; color: var(--muted); }
+  .row .txt { min-width: 0; flex: 1; }
+  .tick, .slot { width: 14px; display: inline-flex; justify-content: center; flex: none; }
+  .tick { font-weight: 800; font-size: 14px; }
+  .t-ok { color: var(--ok); } .t-warn { color: var(--warn); } .t-bad { color: var(--danger); }
+  .row.sel { background: var(--accent-soft); }
+  .row.dis { opacity: .45; }
+  .link { color: var(--accent); font-size: 12px; }
+  .empty { border: 1px dashed var(--line); border-radius: 8px; padding: 14px 12px; text-align: center; color: var(--muted); display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+  .note { font-size: 11px; color: var(--muted); line-height: 1.4; }
+  .card { background: var(--err-fill); border: 1px solid var(--err-line); border-radius: 8px; padding: 12px 14px; color: var(--text); max-width: 340px; text-align: left; }
+  .card b { display: block; margin-bottom: 4px; }
+  .card .acts { display: flex; gap: 8px; margin-top: 10px; }
+  .divider { height: 1px; background: var(--line); margin: 4px 0; }
+  .ctrl { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+  .ctrl span:last-child { color: var(--text); }
+</style>
+</head>
+<body>
+<div class="theme"><button onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'">Light / Dark</button></div>
+
+<h1>MereScan — v3: scanner list in the main window (macOS)</h1>
+<p class="lead">What changes against v2, from the owner's remarks of 2026-12-26:</p>
+<ul class="notes">
+  <li>The Scanners window (Settings) never opens by itself. It opens only from Settings… (⌘,), the gear in the sidebar, or a button below.</li>
+  <li>The sidebar shows the saved scanners as a list instead of the address field. The selected scanner has a highlight, and a checkmark in the state colour replaces its dot (green: ready, orange: connecting, red: not reachable). One click on another row selects it.</li>
+  <li>With no saved scanners, the sidebar shows <b>Find Scanners…</b> and <b>Add by Address…</b>. Both open the Scanners window; Find Scanners starts a search there.</li>
+  <li>The toolbar combo box of v2 (frames M6–M7) is dropped. The toolbar chip stays and shows the state of the selected scanner.</li>
+  <li>Adding, renaming and removing scanners stay in the Scanners window (v2 frames M1–M5, unchanged).</li>
+  <li>iPhone is not changed by this sketch.</li>
+</ul>
+
+<h2>Main window states</h2>
+<div class="grid">
+
+<!-- A: empty -->
+<div>
+  <p class="frame-title">A. First launch, no saved scanners <span>— nothing opens by itself</span></p>
+  <div class="win">
+    <div class="titlebar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span class="t">MereScan</span></div>
+    <div class="toolbar"><span class="brand">MereScan</span><span class="chip"><span class="dot none"></span>No scanner</span><span class="spacer"></span>
+      <span class="btn off">Preview</span><span class="btn off">Scan Page</span><span class="btn off">Save As…</span></div>
+    <div class="body">
+      <div class="stage">Add a scanner to start.</div>
+      <div class="side">
+        <div class="sect">Scanners<span class="gear" title="Open the Scanners window">⚙︎</span></div>
+        <div class="empty">
+          No saved scanners.
+          <span class="btn primary">Find Scanners…</span>
+          <span class="btn">Add by Address…</span>
+        </div>
+      </div>
+    </div>
+    <div class="statusbar">No scanner. Find or add a scanner to start.</div>
+  </div>
+</div>
+
+<!-- B: list, selected ready -->
+<div>
+  <p class="frame-title">B. Saved scanners, the selected one is ready</p>
+  <div class="win">
+    <div class="titlebar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span class="t">MereScan</span></div>
+    <div class="toolbar"><span class="brand">MereScan</span><span class="chip"><span class="dot ok"></span>Office MFP</span><span class="spacer"></span>
+      <span class="btn">Preview</span><span class="btn primary">Scan Page</span><span class="btn off">Save As…</span></div>
+    <div class="body">
+      <div class="stage">Place a page on the glass, then Scan Page.</div>
+      <div class="side">
+        <div class="sect">Scanners<span class="gear" title="Open the Scanners window">⚙︎</span></div>
+        <div class="list">
+          <div class="row sel"><span class="tick t-ok">✓</span><div class="txt"><div class="name">Office MFP</div><div class="sub">Ready · 192.0.2.10</div></div></div>
+          <div class="row"><span class="slot"><span class="dot none"></span></span><div class="txt"><div class="name">Home LaserJet</div><div class="sub">192.0.2.25</div></div></div>
+          <div class="row"><span class="slot"><span class="dot none"></span></span><div class="txt"><div class="name">Lab Scanner</div><div class="sub">192.0.2.40:8443</div></div></div>
+        </div>
+        <span class="link">Manage Scanners…</span>
+        <div class="divider"></div>
+        <div class="sect">Scan</div>
+        <div class="ctrl"><span>Source</span><span>Flatbed</span></div>
+        <div class="ctrl"><span>Color</span><span>Color</span></div>
+        <div class="ctrl"><span>Resolution</span><span>300 dpi</span></div>
+      </div>
+    </div>
+    <div class="statusbar">Connected to Office MFP.</div>
+  </div>
+  <p class="note">Only the selected row shows its state text. Other rows show the address; their dots are grey until the Scanners window checks them.</p>
+</div>
+
+<!-- C: connecting after a click -->
+<div>
+  <p class="frame-title">C. Click on another row <span>— it becomes selected and connects</span></p>
+  <div class="win">
+    <div class="titlebar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span class="t">MereScan</span></div>
+    <div class="toolbar"><span class="brand">MereScan</span><span class="chip"><span class="dot warn"></span>Home LaserJet</span><span class="spacer"></span>
+      <span class="btn off">Preview</span><span class="btn off">Scan Page</span><span class="btn off">Save As…</span></div>
+    <div class="body">
+      <div class="stage">Connecting to Home LaserJet…</div>
+      <div class="side">
+        <div class="sect">Scanners<span class="gear">⚙︎</span></div>
+        <div class="list">
+          <div class="row"><span class="slot"><span class="dot none"></span></span><div class="txt"><div class="name">Office MFP</div><div class="sub">192.0.2.10</div></div></div>
+          <div class="row sel"><span class="tick t-warn">✓</span><div class="txt"><div class="name">Home LaserJet</div><div class="sub">Connecting… · 192.0.2.25</div></div></div>
+          <div class="row"><span class="slot"><span class="dot none"></span></span><div class="txt"><div class="name">Lab Scanner</div><div class="sub">192.0.2.40:8443</div></div></div>
+        </div>
+        <span class="link">Manage Scanners…</span>
+      </div>
+    </div>
+    <div class="statusbar">Connecting to Home LaserJet…</div>
+  </div>
+</div>
+
+<!-- D: document lock -->
+<div>
+  <p class="frame-title">D. The document has pages <span>— the choice is locked</span></p>
+  <div class="win">
+    <div class="titlebar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span class="t">MereScan</span></div>
+    <div class="toolbar"><span class="brand">MereScan</span><span class="chip"><span class="dot ok"></span>Office MFP</span><span class="spacer"></span>
+      <span class="btn">Preview</span><span class="btn primary">Scan Page</span><span class="btn">Save As…</span></div>
+    <div class="body">
+      <div class="stage">[ page 1 of 2 ]</div>
+      <div class="side">
+        <div class="sect">Scanners<span class="gear">⚙︎</span></div>
+        <div class="list">
+          <div class="row sel"><span class="tick t-ok">✓</span><div class="txt"><div class="name">Office MFP</div><div class="sub">Ready · 192.0.2.10</div></div></div>
+          <div class="row dis"><span class="slot"><span class="dot none"></span></span><div class="txt"><div class="name">Home LaserJet</div><div class="sub">192.0.2.25</div></div></div>
+          <div class="row dis"><span class="slot"><span class="dot none"></span></span><div class="txt"><div class="name">Lab Scanner</div><div class="sub">192.0.2.40:8443</div></div></div>
+        </div>
+        <p class="note">Start a new document to change the scanner.</p>
+      </div>
+    </div>
+    <div class="statusbar">2 pages.</div>
+  </div>
+</div>
+
+<!-- E: unreachable -->
+<div>
+  <p class="frame-title">E. The selected scanner does not answer</p>
+  <div class="win">
+    <div class="titlebar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span class="t">MereScan</span></div>
+    <div class="toolbar"><span class="brand">MereScan</span><span class="chip"><span class="dot bad"></span>Office MFP</span><span class="spacer"></span>
+      <span class="btn off">Preview</span><span class="btn off">Scan Page</span><span class="btn off">Save As…</span></div>
+    <div class="body">
+      <div class="stage">
+        <div class="card"><b>Office MFP does not answer</b>Check that the scanner is on and on this network.
+          <div class="acts"><span class="btn primary">Retry</span><span class="btn">Manage Scanners…</span></div></div>
+      </div>
+      <div class="side">
+        <div class="sect">Scanners<span class="gear">⚙︎</span></div>
+        <div class="list">
+          <div class="row sel"><span class="tick t-bad">✓</span><div class="txt"><div class="name">Office MFP</div><div class="sub">Not reachable · 192.0.2.10</div></div></div>
+          <div class="row"><span class="slot"><span class="dot none"></span></span><div class="txt"><div class="name">Home LaserJet</div><div class="sub">192.0.2.25</div></div></div>
+        </div>
+        <span class="link">Manage Scanners…</span>
+      </div>
+    </div>
+    <div class="statusbar">Office MFP is not reachable.</div>
+  </div>
+  <p class="note">"Choose Another Scanner" of v2 is not needed: the list is always visible.</p>
+</div>
+
+</div>
+</body>
+</html>
