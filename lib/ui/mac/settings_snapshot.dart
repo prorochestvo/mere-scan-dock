@@ -127,6 +127,7 @@ class SettingsSnapshot {
     required this.discovered,
     required this.error,
     required this.trust,
+    this.addAddressRequest,
   });
 
   factory SettingsSnapshot.fromJson(Map<String, Object?> json) =>
@@ -147,6 +148,7 @@ class SettingsSnapshot {
             SettingsFound.fromJson(Map<String, Object?>.from(f! as Map)),
         ],
         error: json['error'] as String?,
+        addAddressRequest: json['addAddressRequest'] as int?,
         trust: json['trust'] == null
             ? null
             : SettingsTrust.fromJson(
@@ -166,6 +168,10 @@ class SettingsSnapshot {
   final String? error;
   final SettingsTrust? trust;
 
+  /// The serial of a request to focus the address field, or null. A view
+  /// handles each serial once.
+  final int? addAddressRequest;
+
   /// True when this snapshot replaces [other].
   bool isNewerThan(SettingsSnapshot? other) =>
       other == null ||
@@ -181,6 +187,7 @@ class SettingsSnapshot {
     'discoveryState': discoveryState.name,
     'discovered': [for (final f in discovered) f.toJson()],
     'error': error,
+    'addAddressRequest': addAddressRequest,
     'trust': trust?.toJson(),
   };
 }

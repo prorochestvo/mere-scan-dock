@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../../document/document.dart';
 import '../scan_session.dart';
+import '../scanner_controller.dart';
+import '../scanner_store.dart';
 import '../theme.dart';
 import '../widgets/error_card.dart';
 import '../widgets/page_strip.dart';
@@ -10,6 +12,8 @@ import '../widgets/page_viewer.dart';
 import '../widgets/progress_view.dart';
 import '../widgets/scanner_chip.dart';
 import 'save_as_dialog.dart';
+import 'scanner_list.dart';
+import 'trust_sheet.dart';
 
 const double _inspectorWidth = 290;
 
@@ -56,16 +60,23 @@ bool _textFieldFocused() =>
 /// The macOS layout: toolbar, page viewer with strip and status bar, and the
 /// inspector.
 class MacScanScreen extends StatefulWidget {
-  const MacScanScreen({super.key, required this.session});
+  const MacScanScreen({
+    super.key,
+    required this.session,
+    required this.controller,
+  });
 
   final ScanSession session;
+
+  /// The saved scanners. The sidebar lists them, and the Scanners window
+  /// requests go through it.
+  final ScannerController controller;
 
   @override
   State<MacScanScreen> createState() => _MacScanScreenState();
 }
 
 class _MacScanScreenState extends State<MacScanScreen> {
-  final _address = TextEditingController();
   final _docName = TextEditingController();
   final _docNameFocus = FocusNode();
   final _rootFocus = FocusNode(debugLabel: 'MacScanScreen');
@@ -76,7 +87,12 @@ class _MacScanScreenState extends State<MacScanScreen> {
   /// while that error is current.
   int? _dismissedError;
 
+  /// The trust request the user answered; its sheet stays hidden while the
+  /// controller still lists it.
+  TrustRequest? _decidedTrust;
+
   ScanSession get _s => widget.session;
+  ScannerController get _c => widget.controller;
 
   bool get _ready => _s.phase == SessionPhase.ready;
   bool get _canScan => _ready;
@@ -118,23 +134,25 @@ class _MacScanScreenState extends State<MacScanScreen> {
     super.initState();
     _docName.text = _s.documentName;
     _s.addListener(_syncName);
-    _s.addListener(_fillAddress);
-    _fillAddress();
   }
 
-  /// Shows the selected scanner address once, when the field is still empty.
-  void _fillAddress() {
-    if (_address.text.isEmpty && _s.address.isNotEmpty) {
-      _address.text = _s.address;
-      _s.removeListener(_fillAddress);
+  /// Selects the scanner [id] and connects to it. A connection in progress
+  /// to another scanner is cancelled. The list shows a lock; a refusal here
+  /// means the lock came after the click, so it needs no extra message.
+  Future<void> _selectScanner(String id) async {
+    try {
+      await _s.changeScanners(() => _c.select(id));
+    } on ScannerChangeBlocked {
+      // The list shows the lock.
+    } on ScannerStoreWriteException {
+      // The controller error shows in the status.
     }
   }
 
   @override
   void dispose() {
-    _s.removeListener(_fillAddress);
+    _c.cancelTrustRequests(null);
     _s.removeListener(_syncName);
-    _address.dispose();
     _docName.dispose();
     _docNameFocus.dispose();
     _rootFocus.dispose();
@@ -173,10 +191,15 @@ class _MacScanScreenState extends State<MacScanScreen> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _s,
+      listenable: Listenable.merge([_s, _c]),
       builder: (context, _) {
         final colors = scanColors(context);
-        return Shortcuts(
+        final trust = _c.trustRequest;
+        final showTrust =
+            trust != null &&
+            trust.owner == null &&
+            !identical(trust, _decidedTrust);
+        final screen = Shortcuts(
           shortcuts: const {
             SingleActivator(LogicalKeyboardKey.keyR, meta: true):
                 _PreviewIntent(),
@@ -232,6 +255,26 @@ class _MacScanScreenState extends State<MacScanScreen> {
             ),
           ),
         );
+        if (!showTrust) return screen;
+        return Stack(
+          children: [
+            ExcludeFocus(child: screen),
+            Positioned.fill(
+              child: TrustSheet(
+                key: ObjectKey(trust),
+                prompt: TrustPrompt.fromRequest(trust),
+                onDecision: (approve) {
+                  setState(() => _decidedTrust = trust);
+                  if (approve) {
+                    trust.approve();
+                  } else {
+                    trust.decline();
+                  }
+                },
+              ),
+            ),
+          ],
+        );
       },
     );
   }
@@ -282,7 +325,12 @@ class _MacScanScreenState extends State<MacScanScreen> {
               Expanded(
                 child: Align(
                   alignment: Alignment.centerLeft,
-                  child: ScannerChip(state: _chipState, name: _s.scannerName),
+                  child: ScannerChip(
+                    state: _c.selected == null
+                        ? ScannerState.notConnected
+                        : _chipState,
+                    name: _s.scannerName ?? _c.selected?.displayName,
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
@@ -351,6 +399,8 @@ class _MacScanScreenState extends State<MacScanScreen> {
     final preview = _s.previewPage;
     final selected = _s.selectedPage;
     final showError = _s.statusIsError && _dismissedError != _s.statusSerial;
+    final failed = _s.connectFailed && _c.selected != null;
+    final name = _c.selected?.displayName ?? '';
     Widget content;
     if (preview != null) {
       content = Padding(
@@ -422,7 +472,9 @@ class _MacScanScreenState extends State<MacScanScreen> {
       content = Center(
         child: Text(
           _s.capabilities == null
-              ? 'Connect to a scanner to start.'
+              ? (_c.selected == null
+                    ? 'Add a scanner to start.'
+                    : 'Connect to a scanner to start.')
               : 'No pages yet. Place a sheet on the glass, then press '
                     'Scan Page.',
           style: TextStyle(color: colors.muted),
@@ -437,11 +489,25 @@ class _MacScanScreenState extends State<MacScanScreen> {
             child: ErrorCard(
               title: _s.canRetry
                   ? 'Cannot reach the scanner'
+                  : failed
+                  ? 'Cannot connect to $name'
                   : 'The action failed',
               message: _s.status,
               onDismiss: () =>
                   setState(() => _dismissedError = _s.statusSerial),
-              onRetry: _s.canRetry ? () => _s.retry() : null,
+              onRetry: _s.canRetry
+                  ? () => _s.retry()
+                  : failed
+                  ? () => _s.connect()
+                  : null,
+              extraActions: [
+                if (failed)
+                  TextButton(
+                    key: const Key('error-manage'),
+                    onPressed: _c.requestScanners,
+                    child: const Text('Manage Scanners…'),
+                  ),
+              ],
             ),
           ),
         Expanded(child: content),
@@ -475,6 +541,20 @@ class _MacScanScreenState extends State<MacScanScreen> {
     );
   }
 
+  /// The scanner state for the status bar. A failed connection shows a short
+  /// line, because the card above the page shows the details.
+  String get _statusText {
+    if (!_c.loaded) return '';
+    final selected = _c.selected;
+    if (selected == null) return 'No scanner. Find or add a scanner to start.';
+    if (_s.statusIsError) {
+      return _s.connectFailed
+          ? '${selected.displayName} is not reachable.'
+          : '';
+    }
+    return _s.status;
+  }
+
   Widget _statusBar(ScanColors colors) {
     final progress = _s.progress;
     final scanning = _s.phase == SessionPhase.scanning;
@@ -500,7 +580,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
               ] else
                 Expanded(
                   child: Text(
-                    _s.statusIsError ? '' : _s.status,
+                    _statusText,
                     key: const Key('status'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -591,71 +671,16 @@ class _MacScanScreenState extends State<MacScanScreen> {
   );
 
   Widget _scannerSection(ScanColors colors) {
-    final connected = _s.capabilities != null;
-    final editable = !_s.busy && !connected;
-    final recent = _s.address;
-    return ValueListenableBuilder<TextEditingValue>(
-      valueListenable: _address,
-      builder: (context, value, _) {
-        final problem = editable ? addressProblem(value.text) : null;
-        final canConnect =
-            editable && value.text.trim().isNotEmpty && problem == null;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _heading(colors, 'Scanner'),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: TextField(
-                    key: const Key('address'),
-                    controller: _address,
-                    enabled: editable,
-                    autocorrect: false,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      hintText: 'IP, host:port or URL',
-                      errorText: problem,
-                      errorMaxLines: 3,
-                      border: const OutlineInputBorder(),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 8,
-                      ),
-                    ),
-                    onSubmitted: (v) {
-                      if (canConnect) _s.connectAddress(v);
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8),
-                connected
-                    ? OutlinedButton(
-                        key: const Key('disconnect'),
-                        onPressed: _s.canDisconnect ? _s.disconnect : null,
-                        child: const Text('Disconnect'),
-                      )
-                    : OutlinedButton(
-                        key: const Key('connect'),
-                        onPressed: canConnect
-                            ? () => _s.connectAddress(_address.text)
-                            : null,
-                        child: const Text('Connect'),
-                      ),
-              ],
-            ),
-            if (connected && !_s.canDisconnect && _s.pageCount > 0)
-              _hint(
-                colors,
-                'Start a new document to change the scanner.',
-                key: const Key('scanner-locked'),
-              )
-            else if (recent.isNotEmpty)
-              _hint(colors, 'Recent: $recent', key: const Key('recent')),
-          ],
-        );
-      },
+    return SidebarScanners(
+      scanners: _c.scanners,
+      selectedId: _c.selectedScannerId,
+      stateOf: _c.rowState,
+      loaded: _c.loaded,
+      lockReason: _c.selectLockReason(),
+      onSelect: _selectScanner,
+      onManage: _c.requestScanners,
+      onFind: _c.findScanners,
+      onAddByAddress: _c.requestAddAddress,
     );
   }
 

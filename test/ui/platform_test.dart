@@ -512,7 +512,12 @@ void main() {
       WidgetTester t, {
       ClientFactory? clientFactory,
     }) async {
-      final h = SessionHarness(root, clientFactory: clientFactory);
+      // The remembered address is migrated and the app connects at startup.
+      final h = SessionHarness(
+        root,
+        store: MemoryStore(address()),
+        clientFactory: clientFactory,
+      );
       h.session.dispose(); // The app builds its own session.
       await t.pumpWidget(
         MereScanApp(
@@ -522,9 +527,6 @@ void main() {
         ),
       );
       await t.pump();
-      await t.enterText(find.byKey(const Key('address')), address());
-      await t.pump();
-      await t.tap(find.byKey(const Key('connect')));
       await until(t, () => connected(t) || hasRetry(t));
       return h;
     }
@@ -558,11 +560,8 @@ void main() {
       expect(find.text('Retry'), findsNothing);
     });
 
-    screenTest('Retry reconnects to the selected scanner, not the field', (
-      t,
-    ) async {
+    screenTest('Retry reconnects to the selected scanner', (t) async {
       await pump(t, clientFactory: _failFirst(_socket(65)));
-      await t.enterText(find.byKey(const Key('address')), '127.0.0.1:1');
       await t.tap(find.text('Retry'));
       await until(t, () => connected(t));
       expect(find.textContaining('Cannot reach the scanner'), findsNothing);

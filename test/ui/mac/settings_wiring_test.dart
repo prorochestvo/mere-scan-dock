@@ -33,8 +33,8 @@ void main() {
   tearDown(() => root.deleteSync(recursive: true));
 
   group('MereScanApp', () {
-    testWidgets('asks the host for the Settings window when no scanner is '
-        'saved, and detaches on dispose', (t) async {
+    testWidgets('never asks the host for the Settings window by itself, and '
+        'detaches on dispose', (t) async {
       final h = SessionHarness(root);
       addTearDown(h.session.dispose);
       final controller = ScannerController(storage: h.storage, legacy: h.store);
@@ -55,9 +55,41 @@ void main() {
       await t.pump();
       await t.pump();
       expect(link.handler, isNotNull);
-      expect(link.calls, contains('show'));
+      expect(controller.loaded, isTrue);
+      expect(controller.scanners, isEmpty);
+      expect(controller.scannersRequested, isFalse);
+      expect(link.calls, isNot(contains('show')));
+      // The sidebar shows the empty state instead.
+      expect(find.byKey(const Key('find-scanners')), findsOneWidget);
       await t.pumpWidget(const SizedBox());
       expect(link.handler, isNull);
+      await t.pump(const Duration(seconds: 20));
+    });
+  });
+
+  group('MereScanApp on iOS', () {
+    testWidgets('keeps the empty-store request until Task 12 removes it', (
+      t,
+    ) async {
+      final h = SessionHarness(root);
+      addTearDown(h.session.dispose);
+      final controller = ScannerController(storage: h.storage, legacy: h.store);
+      addTearDown(controller.dispose);
+      t.view.physicalSize = const Size(390, 844);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        MereScanApp(
+          dependencies: h.deps,
+          layout: AppLayout.ios,
+          controller: controller,
+        ),
+      );
+      await t.runAsync(() => controller.start());
+      await t.pump();
+      await t.pump();
+      expect(controller.scannersRequested, isTrue);
+      await t.pumpWidget(const SizedBox());
       await t.pump(const Duration(seconds: 20));
     });
   });

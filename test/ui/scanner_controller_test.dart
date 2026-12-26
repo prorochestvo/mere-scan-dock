@@ -104,6 +104,28 @@ void main() {
       expect(h.session.phase, SessionPhase.ready, reason: h.session.status);
     });
 
+    test('Find Scanners opens the window; an open window searches again; '
+        'Add by Address keeps a serial until dismissed', () async {
+      final discovery = _FakeDiscovery();
+      final h = harness(discovery: discovery);
+      await h.controller.start();
+      h.controller.findScanners();
+      expect(h.controller.scannersRequested, isTrue);
+      expect(discovery.searches, hasLength(1));
+      h.controller.findScanners();
+      expect(discovery.searches, hasLength(2));
+      expect(h.controller.addAddressRequest, isNull);
+      h.controller.requestAddAddress();
+      expect(h.controller.addAddressRequest, 1);
+      expect(discovery.searches, hasLength(2));
+      h.controller.dismissScanners();
+      expect(h.controller.addAddressRequest, isNull);
+      h.controller.requestAddAddress();
+      expect(h.controller.addAddressRequest, 2);
+      expect(h.controller.scannersRequested, isTrue);
+      expect(discovery.searches, hasLength(3));
+    });
+
     test('a saved selection requests no surface', () async {
       final h = harness(store: MemoryStore(a()));
       await h.controller.start();
@@ -252,6 +274,36 @@ void main() {
       gate.complete();
       await connecting;
       expect(h.session.phase, SessionPhase.ready, reason: h.session.status);
+    });
+
+    test('a connection in progress does not block a click on another '
+        'scanner; it cancels the attempt', () async {
+      final gate = Completer<void>();
+      var traces = 0;
+      final h = harness(
+        openTrace: () async {
+          if (++traces == 2) await gate.future;
+          return null;
+        },
+      );
+      await h.connect(a());
+      await h.controller.add(b());
+      final first = h.controller.selectedScannerId!;
+      final second = h.controller.scanners.last.id;
+      await h.controller.select(second); // The second attempt waits.
+      expect(h.session.phase, SessionPhase.connecting);
+      expect(h.controller.selectLockReason(), isNull);
+      expect(h.controller.lockReason(), isNotNull);
+      await h.controller.select(first);
+      await h.session.connect();
+      expect(h.session.phase, SessionPhase.ready, reason: h.session.status);
+      expect(h.session.address, a());
+      endpoints.clear();
+      gate.complete();
+      await settle();
+      expect(endpoints, isEmpty, reason: 'the cancelled attempt never runs');
+      expect(h.controller.selectedScannerId, first);
+      expect(h.session.phase, SessionPhase.ready);
     });
 
     test('a running scan locks the selection', () async {

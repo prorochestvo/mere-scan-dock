@@ -14,6 +14,7 @@ class ErrorCard extends StatelessWidget {
     required this.onDismiss,
     this.onRetry,
     this.onOpenSettings,
+    this.extraActions = const [],
   });
 
   final String title;
@@ -21,6 +22,9 @@ class ErrorCard extends StatelessWidget {
   final VoidCallback onDismiss;
   final VoidCallback? onRetry;
   final VoidCallback? onOpenSettings;
+
+  /// More actions after the others, for example "Manage Scanners…".
+  final List<Widget> extraActions;
 
   @override
   Widget build(BuildContext context) {
@@ -35,6 +39,7 @@ class ErrorCard extends StatelessWidget {
           onPressed: onOpenSettings,
           child: const Text('Open Settings'),
         ),
+      ...extraActions,
     ];
     return Semantics(
       container: true,

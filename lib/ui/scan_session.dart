@@ -133,6 +133,7 @@ class ScanSession extends ChangeNotifier {
   ScanSession(this._deps, this._controller) {
     _pages.addListener(_notify);
     _controller.lockReason = _lockReason;
+    _controller.selectLockReason = _selectLockReason;
     _controller.sessionRowState = _rowState;
     _controller.addListener(_onControllerChanged);
     _boundId = _controller.selected?.id;
@@ -353,6 +354,20 @@ class ScanSession extends ChangeNotifier {
     if (busy) return 'Wait until the scanner is idle to change it.';
     return null;
   }
+
+  /// Why the selection cannot move to another scanner now. A connection in
+  /// progress does not block it: the new selection cancels the attempt.
+  String? _selectLockReason() {
+    if (!_pages.isEmpty) return 'Start a new document to change the scanner.';
+    if (busy && _phase != SessionPhase.connecting) {
+      return 'Wait until the scanner is idle to change it.';
+    }
+    return null;
+  }
+
+  /// True after a connection attempt failed and until the next one starts.
+  bool get connectFailed =>
+      _connectFailed && _phase == SessionPhase.disconnected;
 
   /// Saves [input], selects it and connects to it. A problem with the address,
   /// the selection lock or the write shows as an error status.
@@ -933,6 +948,7 @@ class ScanSession extends ChangeNotifier {
     _cancelTrust();
     _controller.removeListener(_onControllerChanged);
     _controller.lockReason = () => null;
+    _controller.selectLockReason = () => null;
     _controller.sessionRowState = () => ScannerRowState.notChecked;
     _progressTimer?.cancel();
     _progressTimer = null;
