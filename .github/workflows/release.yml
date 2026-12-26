@@ -1,0 +1,275 @@
+name: Release
+
+# Runs on every pushed tag. The validate job checks the tag name. The secrets live in the
+# "release" environment, which accepts only v_* tags. Stage tags upload to TestFlight.
+# Production tags also create a GitHub Release. No Android job exists in this workflow.
+on:
+  push:
+    tags:
+      - "v_*"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# One run per group at a time. GitHub keeps one pending run in the group: a newer pending
+# run replaces an older pending one. Push the next tag after the previous run finishes.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: "3.41.2"
+  XCODE_VERSION: "26.6"
+  BUNDLE_ID: dev.seilbekskindirov.merescan
+  APPLE_TEAM_ID: Y8HF6LL748
+
+jobs:
+  validate:
+    name: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.tag.outputs.sha }}
+      is_stage: ${{ steps.versions.outputs.IS_STAGE }}
+      build_name: ${{ steps.versions.outputs.BUILD_NAME }}
+      apple_build_number: ${{ steps.versions.outputs.APPLE_BUILD_NUMBER }}
+      android_version_code: ${{ steps.versions.outputs.ANDROID_VERSION_CODE }}
+    steps:
+      - name: Check the tag name
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! $TAG =~ ^v_[1-9][0-9]{3}\.[0-9]{3}(\.stage)?$ ]]; then
+            echo "::error::Tag $TAG is not an indexed release tag."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the tag to a commit
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha=$(git rev-parse "refs/tags/${TAG}^{commit}")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Tag $TAG points to $sha"
+      - name: Compute versions
+        id: versions
+        env:
+          TAG: ${{ github.ref_name }}
+        run: .agents/scripts/release-version.sh "$TAG" >> "$GITHUB_OUTPUT"
+
+  macos:
+    name: macos
+    needs: validate
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: read
+    env:
+      BUILD_NAME: ${{ needs.validate.outputs.build_name }}
+      BUILD_NUMBER: ${{ needs.validate.outputs.apple_build_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - name: Select Xcode
+        run: sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Record toolchain
+        run: |
+          flutter --version
+          xcodebuild -version
+          pod --version
+      - name: Install signing identities and profile
+        env:
+          APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12_BASE64 }}
+          APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
+          MAC_INSTALLER_P12_BASE64: ${{ secrets.MAC_INSTALLER_P12_BASE64 }}
+          MAC_INSTALLER_P12_PASSWORD: ${{ secrets.MAC_INSTALLER_P12_PASSWORD }}
+          MACOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.MACOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          profile_dest="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          # Register every path first so the always() cleanup removes it even if an import fails.
+          {
+            echo "KEYCHAIN=$keychain"
+            echo "SECRET_FILES=$RUNNER_TEMP/APPLE_DISTRIBUTION.p12:$RUNNER_TEMP/MAC_INSTALLER.p12:$RUNNER_TEMP/macos.provisionprofile:$RUNNER_TEMP/profile.plist"
+            echo "PROFILE_DEST=$profile_dest"
+          } >> "$GITHUB_ENV"
+          keychain_password=$(openssl rand -hex 24)
+          echo "::add-mask::$keychain_password"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          for pair in APPLE_DISTRIBUTION MAC_INSTALLER; do
+            b64="${pair}_P12_BASE64"
+            pass="${pair}_P12_PASSWORD"
+            p12="$RUNNER_TEMP/${pair}.p12"
+            printf '%s' "${!b64}" | base64 --decode > "$p12"
+            security import "$p12" -k "$keychain" -P "${!pass}" \
+              -T /usr/bin/codesign -T /usr/bin/productbuild -T /usr/bin/security
+            rm -f "$p12"
+          done
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          # The export selects the installer identity by SHA-1, so the certificate name
+          # ("3rd Party Mac Developer Installer" or "Mac Installer Distribution") does not matter.
+          installer_sha=$(security find-certificate -a -Z -c "Installer" "$keychain" \
+            | sed -n '/^SHA-1 hash: /{s///p;q;}')
+          [ -n "$installer_sha" ] || { echo "::error::No installer certificate in the keychain."; exit 1; }
+          echo "INSTALLER_SHA1=$installer_sha" >> "$GITHUB_ENV"
+          security find-identity -v "$keychain" | sed -E 's/[0-9A-F]{40}/<hash>/'
+
+          profile="$RUNNER_TEMP/macos.provisionprofile"
+          printf '%s' "$MACOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$profile"
+          security cms -D -i "$profile" > "$RUNNER_TEMP/profile.plist"
+          uuid=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/profile.plist")
+          name=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$RUNNER_TEMP/profile.plist")
+          mkdir -p "$profile_dest"
+          echo "PROFILE_PATH=$profile_dest/$uuid.provisionprofile" >> "$GITHUB_ENV"
+          cp "$profile" "$profile_dest/$uuid.provisionprofile"
+          rm -f "$profile" "$RUNNER_TEMP/profile.plist"
+          echo "PROFILE_NAME=$name" >> "$GITHUB_ENV"
+          echo "Installed profile: $name"
+      - name: Write the Runner Release signing override
+        run: |
+          cat > macos/Runner/Configs/Signing.xcconfig <<XCCONFIG
+          CODE_SIGN_STYLE[config=Release] = Manual
+          CODE_SIGN_IDENTITY[config=Release] = Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER[config=Release] = ${PROFILE_NAME}
+          XCCONFIG
+      - name: Flutter build
+        run: |
+          flutter pub get
+          flutter precache --macos
+          flutter build macos --release \
+            --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER"
+      - name: Archive
+        run: |
+          xcodebuild archive \
+            -workspace macos/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -archivePath "$RUNNER_TEMP/MereScan.xcarchive"
+      - name: Export the signed package
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>installerSigningCertificate</key><string>${INSTALLER_SHA1}</string>
+            <key>provisioningProfiles</key>
+            <dict><key>${BUNDLE_ID}</key><string>${PROFILE_NAME}</string></dict>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/MereScan.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          ls "$RUNNER_TEMP/export"
+      - name: Verify the package
+        run: |
+          set -euo pipefail
+          pkg="$RUNNER_TEMP/export/MereScan.pkg"
+          pkgutil --check-signature "$pkg"
+          pkgutil --expand-full "$pkg" "$RUNNER_TEMP/pkg-expanded"
+          app="$RUNNER_TEMP/pkg-expanded/Payload/MereScan.app"
+          [ -d "$app" ] || app=$(find "$RUNNER_TEMP/pkg-expanded" -maxdepth 3 -name MereScan.app -print -quit)
+          plist="$app/Contents/Info.plist"
+          check() {
+            local key=$1 want=$2 got
+            got=$(/usr/libexec/PlistBuddy -c "Print :$key" "$plist")
+            if [ "$got" != "$want" ]; then
+              echo "::error::$key is $got, expected $want."
+              exit 1
+            fi
+          }
+          check CFBundleIdentifier "$BUNDLE_ID"
+          check CFBundleShortVersionString "$BUILD_NAME"
+          check CFBundleVersion "$BUILD_NUMBER"
+          codesign -dv "$app" 2> "$RUNNER_TEMP/codesign.txt"
+          grep -qx "TeamIdentifier=${APPLE_TEAM_ID}" "$RUNNER_TEMP/codesign.txt" \
+            || { echo "::error::Team identifier mismatch."; exit 1; }
+          codesign -d --entitlements :- "$app" > "$RUNNER_TEMP/entitlements.plist" 2>/dev/null
+          plutil -p "$RUNNER_TEMP/entitlements.plist"
+          for key in app-sandbox network.client network.server files.user-selected.read-write; do
+            value=$(plutil -extract "com.apple.security.$key" raw -o - "$RUNNER_TEMP/entitlements.plist" 2>/dev/null || true)
+            [ "$value" = true ] \
+              || { echo "::error::Entitlement $key is not true."; exit 1; }
+          done
+      - name: Upload to App Store Connect
+        env:
+          ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_APP_ID: ${{ secrets.APP_STORE_CONNECT_APP_ID }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          keydir="$RUNNER_TEMP/asc"
+          mkdir -p "$keydir"
+          chmod 700 "$keydir"
+          printf '%s' "$ASC_KEY_P8" > "$keydir/AuthKey_${ASC_KEY_ID}.p8"
+          API_PRIVATE_KEYS_DIR="$keydir" xcrun altool --upload-package \
+            "$RUNNER_TEMP/export/MereScan.pkg" -t macos \
+            --apple-id "$ASC_APP_ID" \
+            --bundle-id "$BUNDLE_ID" \
+            --bundle-version "$BUILD_NUMBER" \
+            --bundle-short-version-string "$BUILD_NAME" \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          echo "Uploaded $BUILD_NAME ($BUILD_NUMBER). Confirm processing in App Store Connect."
+      - name: Clean up signing material
+        if: always()
+        run: |
+          rm -f macos/Runner/Configs/Signing.xcconfig
+          rm -f "$RUNNER_TEMP"/asc/AuthKey_*.p8 "$RUNNER_TEMP/entitlements.plist"
+          IFS=: read -r -a secret_files <<<"${SECRET_FILES:-}"
+          [ "${#secret_files[@]}" -eq 0 ] || rm -f "${secret_files[@]}"
+          [ -z "${PROFILE_PATH:-}" ] || rm -f "$PROFILE_PATH"
+          [ -z "${KEYCHAIN:-}" ] || security delete-keychain "$KEYCHAIN" || true
+          security list-keychains -d user -s login.keychain-db || true
+
+  github-release:
+    name: github-release
+    needs: [validate, macos]
+    if: needs.validate.outputs.is_stage == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "MereScan ${TAG#v_}" \
+            --generate-notes

@@ -28,3 +28,6 @@ coverage/
 
 # Local session handoffs (may hold private network details)
 logs/
+
+# Release signing overrides written by the release job
+macos/Runner/Configs/Signing.xcconfig
