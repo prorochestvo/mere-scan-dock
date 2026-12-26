@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../scan_session.dart';
 import '../scanner_controller.dart';
+import '../scanner_store.dart';
 import '../theme.dart';
 import '../widgets/error_card.dart';
 import '../widgets/page_strip.dart';
@@ -15,6 +16,9 @@ import '../widgets/scanner_chip.dart';
 import 'export_sheet.dart';
 import 'settings_sheet.dart';
 import 'scanners_page.dart';
+import '../../wsd/errors.dart'
+    show formatCertificateDigest, isCertificateDigest;
+import '../mac/trust_sheet.dart' show TrustPrompt, formatFingerprint;
 
 /// Opens [uri]; returns false when it could not be opened.
 typedef UriLauncher = Future<bool> Function(Uri uri);
@@ -55,12 +59,15 @@ class IosScanScreen extends StatefulWidget {
 }
 
 class _IosScanScreenState extends State<IosScanScreen> {
-  final _address = TextEditingController();
+  final GlobalKey _pillKey = GlobalKey();
 
   /// The status serial of the error the user dismissed; the card stays
   /// hidden for that error only.
   int? _dismissed;
   Route<void>? _scannersRoute;
+  Route<bool>? _trustRoute;
+  TrustRequest? _shownTrust;
+  final Set<TrustRequest> _presentedTrust = Set.identity();
   bool _routeSyncScheduled = false;
 
   ScanSession get _s => widget.session;
@@ -68,9 +75,7 @@ class _IosScanScreenState extends State<IosScanScreen> {
   @override
   void initState() {
     super.initState();
-    _s.addListener(_fillAddress);
     widget.controller.addListener(_scannersChanged);
-    _fillAddress();
   }
 
   void _scannersChanged() {
@@ -78,7 +83,10 @@ class _IosScanScreenState extends State<IosScanScreen> {
     _routeSyncScheduled = true;
     scheduleMicrotask(() {
       _routeSyncScheduled = false;
-      if (mounted) _syncScannersRoute();
+      if (mounted) {
+        _syncScannersRoute();
+        _syncTrustPrompt();
+      }
     });
   }
 
@@ -111,20 +119,157 @@ class _IosScanScreenState extends State<IosScanScreen> {
     }
   }
 
-  /// Shows the selected scanner address once, when the field is still empty.
-  void _fillAddress() {
-    if (_address.text.isEmpty && _s.address.isNotEmpty) {
-      _address.text = _s.address;
-      _s.removeListener(_fillAddress);
-    }
-  }
-
   @override
   void dispose() {
-    _s.removeListener(_fillAddress);
     widget.controller.removeListener(_scannersChanged);
-    _address.dispose();
+    widget.controller.cancelTrustRequests(null);
     super.dispose();
+  }
+
+  void _syncTrustPrompt() {
+    final request = widget.controller.trustRequest;
+    if (request == null || request.owner != null) {
+      _removeTrustRoute();
+      return;
+    }
+    if (identical(request, _shownTrust)) return;
+    if (_trustRoute != null) _removeTrustRoute();
+    if (_presentedTrust.contains(request)) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final prompt = TrustPrompt.fromRequest(request);
+    _shownTrust = request;
+    _presentedTrust.add(request);
+    final route = CupertinoDialogRoute<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) => _trustDialog(context, request, prompt),
+    );
+    _trustRoute = route;
+    unawaited(
+      navigator.push(route).then((approved) {
+        if (approved ?? false) {
+          request.approve();
+        } else {
+          request.decline();
+        }
+        if (identical(_trustRoute, route)) {
+          _trustRoute = null;
+          _shownTrust = null;
+        }
+      }),
+    );
+  }
+
+  void _removeTrustRoute() {
+    final route = _trustRoute;
+    if (route != null && route.isActive) {
+      Navigator.of(context, rootNavigator: true).removeRoute(route);
+    }
+    _trustRoute = null;
+    _shownTrust = null;
+  }
+
+  Widget _trustDialog(
+    BuildContext context,
+    TrustRequest request,
+    TrustPrompt prompt,
+  ) {
+    final changed = request.kind == TrustKind.changed;
+    final theme = Theme.of(context);
+    final colors = scanColors(context);
+    final observed = formatFingerprint(prompt.observedDigest);
+    final stored = prompt.storedDigest == null
+        ? null
+        : _shortFingerprint(prompt.storedDigest!);
+    Widget fingerprint(String label, String value, Key key) => Semantics(
+      label: '$label fingerprint: ${value.replaceAll('\n', ' ')}',
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: colors.paper,
+          border: Border.all(color: colors.line),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            SelectableText(
+              value,
+              key: key,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurface,
+                fontFamily: 'monospace',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return CupertinoAlertDialog(
+      title: Text(
+        changed ? 'Certificate changed' : 'Trust "${prompt.scannerName}"?',
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          children: [
+            const SizedBox(height: 8),
+            Text(
+              changed
+                  ? 'The certificate of "${prompt.scannerName}" is not the trusted one. The app did not connect.'
+                  : '${prompt.address} uses a self-signed certificate. Compare the fingerprint with the one on the scanner\'s web page or report.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            if (changed && stored != null) ...[
+              fingerprint('Trusted', stored, const Key('trust-stored')),
+              const SizedBox(height: 8),
+            ],
+            fingerprint(
+              changed ? 'New' : 'SHA-256',
+              observed,
+              const Key('trust-observed'),
+            ),
+          ],
+        ),
+      ),
+      actions: changed
+          ? [
+              CupertinoDialogAction(
+                key: const Key('trust-cancel'),
+                isDefaultAction: true,
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('Don\'t Connect'),
+              ),
+              CupertinoDialogAction(
+                key: const Key('trust-approve'),
+                isDestructiveAction: true,
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('Trust New Certificate'),
+              ),
+            ]
+          : [
+              CupertinoDialogAction(
+                key: const Key('trust-approve'),
+                isDefaultAction: true,
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('Trust and Connect'),
+              ),
+              CupertinoDialogAction(
+                key: const Key('trust-cancel'),
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('Cancel'),
+              ),
+            ],
+    );
+  }
+
+  String _shortFingerprint(String digest) {
+    if (!isCertificateDigest(digest)) return digest;
+    final bytes = formatCertificateDigest(digest).split(':');
+    return '${bytes.take(8).join(':')}:…:${bytes.skip(29).join(':')}';
   }
 
   Future<void> _openSettings() async {
@@ -181,8 +326,12 @@ class _IosScanScreenState extends State<IosScanScreen> {
     _s.removePage(index);
   }
 
-  void _openScanSettings() =>
-      showSettingsSheet(context, session: _s, address: _address);
+  void _openScanSettings() => showSettingsSheet(
+    context,
+    session: _s,
+    controller: widget.controller,
+    onOpenScanners: _openScanners,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -246,7 +395,7 @@ class _IosScanScreenState extends State<IosScanScreen> {
           SessionPhase.scanning => ScannerState.scanning,
           SessionPhase.ready || SessionPhase.saving => ScannerState.ready,
           SessionPhase.disconnected =>
-            _s.statusIsError
+            _s.connectFailed
                 ? ScannerState.notReachable
                 : ScannerState.notConnected,
         };
@@ -261,12 +410,13 @@ class _IosScanScreenState extends State<IosScanScreen> {
   Widget _pill(ScanColors colors) {
     final line = _modeLine;
     return Padding(
+      key: _pillKey,
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: Semantics(
         button: true,
         label: widget.controller.selected == null
             ? 'No scanner. Add a scanner.'
-            : 'Scanner settings',
+            : 'Scanner. Choose a scanner.',
         excludeSemantics: true,
         onTap: _pillTap,
         child: GestureDetector(
@@ -299,8 +449,126 @@ class _IosScanScreenState extends State<IosScanScreen> {
     if (widget.controller.selected == null) {
       _openScanners();
     } else {
-      _openScanSettings();
+      unawaited(_showScannerPicker());
     }
+  }
+
+  Future<void> _showScannerPicker() async {
+    final selectedId = widget.controller.selectedScannerId;
+    final lock = widget.controller.selectLockReason();
+    final box = _pillKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final topLeft = box.localToGlobal(Offset.zero, ancestor: overlay);
+    final bottomRight = box.localToGlobal(
+      box.size.bottomRight(Offset.zero),
+      ancestor: overlay,
+    );
+    final result = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromPoints(topLeft, bottomRight),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        for (final scanner in widget.controller.scanners)
+          PopupMenuItem<String>(
+            key: Key('picker-${scanner.id}'),
+            value: scanner.id,
+            enabled: lock == null || scanner.id == selectedId,
+            child: _pickerItem(scanner, scanner.id == selectedId),
+          ),
+        const PopupMenuDivider(),
+        if (lock != null)
+          PopupMenuItem<String>(
+            key: const Key('picker-lock'),
+            enabled: false,
+            child: Text(
+              lock,
+              style: TextStyle(color: scanColors(context).muted),
+            ),
+          ),
+        PopupMenuItem<String>(
+          key: const Key('manage-scanners'),
+          value: '__manage__',
+          child: const Row(
+            children: [
+              Expanded(child: Text('Manage Scanners…')),
+              Icon(CupertinoIcons.gear, size: 16),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (!mounted || result == null) return;
+    if (result == '__manage__') {
+      _openScanners();
+      return;
+    }
+    if (result == selectedId) return;
+    try {
+      await widget.controller.select(result);
+    } on ScannerChangeBlocked {
+      // The current lock text remains visible in the menu.
+    } on ScannerStoreWriteException {
+      // The controller publishes its write error to the status line.
+    }
+  }
+
+  Widget _pickerItem(SavedScanner scanner, bool selected) {
+    final colors = scanColors(context);
+    final rowState = widget.controller.rowState(scanner.id);
+    final state = switch (rowState) {
+      ScannerRowState.notChecked => ScannerState.notConnected,
+      ScannerRowState.checking ||
+      ScannerRowState.connecting => ScannerState.connecting,
+      ScannerRowState.ready => ScannerState.ready,
+      ScannerRowState.notReachable => ScannerState.notReachable,
+    };
+    final stateText = switch (rowState) {
+      ScannerRowState.notChecked => 'Not checked',
+      ScannerRowState.checking => 'Checking',
+      ScannerRowState.connecting => 'Connecting',
+      ScannerRowState.ready => 'Ready',
+      ScannerRowState.notReachable => 'Not reachable',
+    };
+    return Row(
+      children: [
+        Icon(
+          selected ? CupertinoIcons.check_mark : null,
+          size: 17,
+          color: ScannerChip.dotColor(state, colors),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: ScannerChip.dotColor(state, colors),
+          ),
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                scanner.displayName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                stateText,
+                style: TextStyle(color: colors.muted, fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   void _openScanners() {
@@ -310,21 +578,41 @@ class _IosScanScreenState extends State<IosScanScreen> {
   }
 
   Widget _errorCard() {
-    if (!_s.statusIsError || _s.statusSerial == _dismissed) {
+    final selected = widget.controller.selected;
+    final unreachable = selected != null && _s.connectFailed;
+    if ((!_s.statusIsError && !unreachable) || _s.statusSerial == _dismissed) {
       return const SizedBox.shrink();
     }
     final denied = _s.localNetworkDenied;
+    final certificate = _s.status.toLowerCase().contains('certificate');
+    final message = unreachable && !denied && !certificate
+        ? '"${selected.displayName}" does not answer. Check that it is on and on the same Wi-Fi network.'
+        : _s.status;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: ErrorCard(
         key: const Key('error-card'),
         title: denied
             ? 'Local network access may be denied'
+            : unreachable
+            ? 'Cannot reach the scanner'
             : 'Something went wrong',
-        message: _s.status,
+        message: message,
         onDismiss: () => setState(() => _dismissed = _s.statusSerial),
-        onRetry: _s.canRetry ? () => unawaited(_s.retry()) : null,
+        onRetry: denied
+            ? (_s.canRetry ? () => unawaited(_s.retry()) : null)
+            : unreachable
+            ? () => unawaited(_s.connect())
+            : (_s.canRetry ? () => unawaited(_s.retry()) : null),
         onOpenSettings: denied ? () => unawaited(_openSettings()) : null,
+        extraActions: [
+          if (unreachable && !denied)
+            TextButton(
+              key: const Key('choose-scanner'),
+              onPressed: () => unawaited(_showScannerPicker()),
+              child: const Text('Choose Scanner'),
+            ),
+        ],
       ),
     );
   }
@@ -541,7 +829,13 @@ class _SideAction extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(label, style: TextStyle(color: color, fontSize: 12)),
+                  Flexible(
+                    child: Text(
+                      label,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: color, fontSize: 12),
+                    ),
+                  ),
                   if (badge != null) ...[
                     const SizedBox(width: 4),
                     DecoratedBox(

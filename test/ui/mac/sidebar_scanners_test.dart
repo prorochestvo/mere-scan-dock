@@ -127,7 +127,7 @@ void main() {
   /// Saves [address], selects it and waits until it is ready. The calls stay
   /// in the test zone; [until] pumps them.
   Future<void> save(WidgetTester t, String address) async {
-    unawaited(h.session.connectAddress(address));
+    unawaited(h.connect(address));
     await until(t, () => h.session.phase == SessionPhase.ready);
   }
 
@@ -206,7 +206,7 @@ void main() {
       gate = Completer<void>();
       gateAt = 1;
       await pumpScreen(t);
-      unawaited(h.session.connectAddress(a()));
+      unawaited(h.connect(a()));
       await until(t, () => h.session.phase == SessionPhase.connecting);
       final id = idOf(a());
       expect(tickColor(t, id), warnColor);
@@ -446,7 +446,7 @@ void main() {
     ) async {
       clientOverride = (e) => _Untrusted(e, first);
       await pumpScreen(t);
-      unawaited(h.session.connectAddress(a()));
+      unawaited(h.connect(a()));
       await until(t, () => t.any(find.byKey(const Key('trust-sheet'))));
       await t.tap(find.byKey(const Key('trust-cancel')));
       await until(t, () => h.session.phase == SessionPhase.disconnected);

@@ -142,7 +142,10 @@ class SessionHarness {
   late final ScanSession session;
 
   /// Saves [address], selects it and waits for the connection attempt.
-  Future<void> connect(String address) => session.connectAddress(address);
+  Future<void> connect(String address) async {
+    await controller.addAndSelect(address);
+    await session.connect();
+  }
 
   /// Files that remain under the temporary root.
   List<FileSystemEntity> leftovers() => root.listSync(recursive: true);

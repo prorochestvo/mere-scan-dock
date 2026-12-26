@@ -369,27 +369,6 @@ class ScanSession extends ChangeNotifier {
   bool get connectFailed =>
       _connectFailed && _phase == SessionPhase.disconnected;
 
-  /// Saves [input], selects it and connects to it. A problem with the address,
-  /// the selection lock or the write shows as an error status.
-  Future<void> connectAddress(String input, {Object? owner}) async {
-    _selectionOwner = owner;
-    try {
-      await _controller.addAndSelect(input);
-    } on FormatException catch (e) {
-      _setStatus(e.message, error: true);
-      return;
-    } on ScannerChangeBlocked catch (e) {
-      _setStatus(e.reason, error: true);
-      return;
-    } on ScannerStoreWriteException catch (e) {
-      _setStatus(e.toString(), error: true);
-      return;
-    } finally {
-      _selectionOwner = null;
-    }
-    await connect(owner: owner);
-  }
-
   /// Runs [change] on the saved scanners. A connection that the change
   /// starts shows its trust prompt on the surface of [owner].
   Future<T> changeScanners<T>(
@@ -568,21 +547,6 @@ class ScanSession extends ChangeNotifier {
 
   /// True when a scanner is connected and Disconnect is allowed: the
   /// session is ready and the document has no pages.
-  bool get canDisconnect =>
-      _phase == SessionPhase.ready && _caps != null && _pages.isEmpty;
-
-  /// Closes the connection to the scanner. The preview is removed. Ignored
-  /// unless [canDisconnect].
-  void disconnect() {
-    if (!canDisconnect) return;
-    _clearPreview();
-    _closeClient();
-    _caps = null;
-    _retry = null;
-    _phase = SessionPhase.disconnected;
-    _setStatus('Disconnected. Enter the scanner address, then connect.');
-  }
-
   /// Scans one page. Ignored while another action runs.
   Future<void> scanNextPage() => _scan(ScanKind.page);
 
