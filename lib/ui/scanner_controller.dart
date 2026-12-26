@@ -113,6 +113,7 @@ class ScannerController extends ChangeNotifier {
   int _addAddressSerial = 0;
   int? _addAddressRequest;
   bool _disposed = false;
+  int _selectionChanges = 0;
 
   /// Returns why the selection is locked now, or null when it is free. The
   /// session sets it. A locked selection cannot change, and the selected
@@ -195,22 +196,30 @@ class ScannerController extends ChangeNotifier {
     }
   }
 
-  Future<bool> commitPin(String id, Uri endpoint, String digest) =>
-      _serial(() async {
-        if (_disposed) return false;
-        final store = await _ready();
-        final scanner = _find(store, id);
-        if (scanner == null || scanner.endpoint != endpoint) return false;
-        await _write(() => store.setTrustedCertificate(id, digest));
-        _changed();
-        return true;
-      });
+  Future<bool> commitPin(
+    String id,
+    Uri endpoint,
+    String digest, {
+    bool Function()? isCurrent,
+  }) => _serial(() async {
+    if (_disposed || isCurrent?.call() == false) return false;
+    final store = await _ready();
+    final scanner = _find(store, id);
+    if (scanner == null || scanner.endpoint != endpoint) return false;
+    if (isCurrent?.call() == false) return false;
+    await _write(() => store.setTrustedCertificate(id, digest));
+    _changed();
+    return true;
+  });
 
   /// True when the saved scanners are loaded.
   bool get loaded => _store != null;
 
   /// The text of the last failure to load or write; null when none.
   String? get error => _error;
+
+  /// True while a write that can change the selected scanner is in progress.
+  bool get selectionChanging => _selectionChanges > 0;
 
   /// The saved scanners in display order. Empty before [start] completes.
   List<SavedScanner> get scanners => _store?.scanners ?? const [];
@@ -318,10 +327,16 @@ class ScannerController extends ChangeNotifier {
     if (current != null && (existing.isEmpty || existing.first.id != current)) {
       _checkFree();
     }
-    final scanner = await _write(() => store.add(address));
-    await _write(() => store.select(scanner.id));
-    _changed();
-    return scanner;
+    _selectionChanges++;
+    try {
+      final scanner = await _write(() => store.add(address));
+      await _write(() => store.select(scanner.id));
+      _changed();
+      return scanner;
+    } finally {
+      _selectionChanges--;
+      _notify();
+    }
   });
 
   /// Selects the scanner [id]. Throws [ScannerChangeBlocked] when locked.
@@ -333,8 +348,14 @@ class ScannerController extends ChangeNotifier {
     }
     final reason = selectLockReason();
     if (reason != null) throw ScannerChangeBlocked(reason);
-    await _write(() => store.select(id));
-    _changed();
+    _selectionChanges++;
+    try {
+      await _write(() => store.select(id));
+      _changed();
+    } finally {
+      _selectionChanges--;
+      _notify();
+    }
   });
 
   /// Sets the user name of the scanner [id]. A blank name clears it.
@@ -350,8 +371,17 @@ class ScannerController extends ChangeNotifier {
   Future<void> remove(String id) => _serial(() async {
     final store = await _ready();
     if (id == store.selectedScannerId) _checkFree();
-    await _write(() => store.remove(id));
-    _changed();
+    final changesSelection = id == store.selectedScannerId;
+    if (changesSelection) _selectionChanges++;
+    try {
+      await _write(() => store.remove(id));
+      _changed();
+    } finally {
+      if (changesSelection) {
+        _selectionChanges--;
+        _notify();
+      }
+    }
   });
 
   /// Saves the name the scanner [id] reported. A blank or unchanged name

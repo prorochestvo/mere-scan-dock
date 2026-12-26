@@ -348,7 +348,7 @@ class _IosScanScreenState extends State<IosScanScreen> {
                 _pill(colors),
                 _errorCard(),
                 Expanded(child: _stage(colors)),
-                if (_s.capabilities != null) _strip(),
+                if (_s.capabilities != null || _s.pageCount > 0) _strip(),
                 _caption(colors),
                 _bottomBar(),
               ],
@@ -361,6 +361,8 @@ class _IosScanScreenState extends State<IosScanScreen> {
 
   Widget _header() {
     final canNew = _s.pageCount > 0;
+    final canEdit =
+        _s.phase == SessionPhase.ready || _s.phase == SessionPhase.disconnected;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
       child: Row(
@@ -374,7 +376,7 @@ class _IosScanScreenState extends State<IosScanScreen> {
           if (canNew)
             TextButton(
               key: const Key('new-document'),
-              onPressed: _s.phase == SessionPhase.ready ? _newDocument : null,
+              onPressed: canEdit ? _newDocument : null,
               child: const Text('New'),
             ),
           IconButton(
@@ -763,6 +765,7 @@ class _IosScanScreenState extends State<IosScanScreen> {
 
   Widget _bottomBar() {
     final ready = _s.phase == SessionPhase.ready;
+    final canEdit = ready || _s.phase == SessionPhase.disconnected;
     final count = _s.pageCount;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -783,7 +786,7 @@ class _IosScanScreenState extends State<IosScanScreen> {
               icon: CupertinoIcons.share,
               label: 'Export',
               badge: count > 0 ? count : null,
-              onTap: ready && count > 0 ? _export : null,
+              onTap: canEdit && count > 0 ? _export : null,
             ),
           ),
         ],

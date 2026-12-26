@@ -383,6 +383,12 @@ class ScanSession extends ChangeNotifier {
     }
   }
 
+  /// Releases trust prompts that a closing surface can no longer show.
+  void releaseOwner(Object owner) {
+    if (identical(_pendingOwner, owner)) _pendingOwner = null;
+    if (identical(_selectionOwner, owner)) _selectionOwner = null;
+  }
+
   /// The selection changed: drop the old connection and connect to the new
   /// scanner, or show that none is selected.
   void _onControllerChanged() {
@@ -498,21 +504,30 @@ class ScanSession extends ChangeNotifier {
       }
       if (stale()) return;
       if (pin != scanner.trustedCertificateSha256) {
+        bool committed;
         try {
-          if (!await _controller.commitPin(scanner.id, endpoint, pin!)) {
-            _closeClient();
-            _caps = null;
-            _phase = SessionPhase.disconnected;
-            _connectFailed = true;
-            _setStatus('The scanner is not reachable.', error: true);
-            return;
-          }
+          committed = await _controller.commitPin(
+            scanner.id,
+            endpoint,
+            pin!,
+            isCurrent: () => !stale(),
+          );
         } on ScannerStoreWriteException catch (e) {
+          if (stale()) return;
           _closeClient();
           _caps = null;
           _phase = SessionPhase.disconnected;
           _connectFailed = true;
           _setStatus(e.toString(), error: true);
+          return;
+        }
+        if (stale()) return;
+        if (!committed) {
+          _closeClient();
+          _caps = null;
+          _phase = SessionPhase.disconnected;
+          _connectFailed = true;
+          _setStatus('The scanner is not reachable.', error: true);
           return;
         }
       }
@@ -555,6 +570,7 @@ class ScanSession extends ChangeNotifier {
   Future<void> preview() => _scan(ScanKind.preview);
 
   Future<void> _scan(ScanKind kind) async {
+    if (_controller.selectionChanging) return;
     final client = _client;
     final caps = _caps;
     if (_phase != SessionPhase.ready || client == null || caps == null) return;
@@ -672,6 +688,7 @@ class ScanSession extends ChangeNotifier {
         if (certificateFailed) {
           _phase = SessionPhase.disconnected;
           _caps = null;
+          _clearPreview();
           _connectFailed = true;
           _retry = null;
           _closeClient();

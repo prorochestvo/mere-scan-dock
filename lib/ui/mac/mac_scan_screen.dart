@@ -95,8 +95,9 @@ class _MacScanScreenState extends State<MacScanScreen> {
   ScannerController get _c => widget.controller;
 
   bool get _ready => _s.phase == SessionPhase.ready;
+  bool get _canEditDocument => _ready || _s.phase == SessionPhase.disconnected;
   bool get _canScan => _ready;
-  bool get _canSave => _ready && _s.pageCount > 0;
+  bool get _canSave => _canEditDocument && _s.pageCount > 0;
 
   /// Clears the document; asks first when pages exist.
   Future<void> _newDocument() async {
@@ -127,7 +128,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
   }
 
   bool get _canNewDocument =>
-      _ready && (_s.pageCount > 0 || _s.previewPage != null);
+      _canEditDocument && (_s.pageCount > 0 || _s.previewPage != null);
 
   @override
   void initState() {
@@ -377,7 +378,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
       child: Column(
         children: [
           Expanded(child: _viewerArea(colors, pages)),
-          if (_s.capabilities != null) ...[
+          if (_s.capabilities != null || _s.pageCount > 0) ...[
             Divider(height: 1, color: colors.line),
             PageStrip(
               items: [
@@ -414,7 +415,7 @@ class _MacScanScreenState extends State<MacScanScreen> {
             key: ValueKey(preview.file.path),
             file: preview.file,
             quarterTurns: preview.quarterTurns,
-            previewDpi: _s.resolutions.first,
+            previewDpi: _s.resolutions.isEmpty ? null : _s.resolutions.first,
           ),
         ),
       );
@@ -623,6 +624,8 @@ class _MacScanScreenState extends State<MacScanScreen> {
                         _scanSection(colors),
                         _divider(colors),
                         _adjustmentsSection(colors),
+                      ],
+                      if (_s.capabilities != null || _s.pageCount > 0) ...[
                         _divider(colors),
                         _documentSection(colors),
                       ],

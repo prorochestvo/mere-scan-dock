@@ -212,24 +212,66 @@ class WsdClient {
     if (endpoint.scheme != 'https') {
       client = IOClient(HttpClient()..connectionTimeout = timeouts.connect);
     } else {
-      final io = HttpClient(
-        context: pin != null
-            ? SecurityContext(withTrustedRoots: false)
-            : (_securityContext ?? SecurityContext.defaultContext),
-      )..connectionTimeout = timeouts.connect;
-      io.badCertificateCallback = (cert, host, port) {
-        final digest = crypto.sha256.convert(cert.der).toString();
-        if (digest == pin) {
-          return _bareHost(host) == _bareHost(endpoint.host) &&
-              port == _effectivePort;
-        }
-        capture.rejected = _RejectedCertificate(host, port, digest);
-        return false;
-      };
+      // The pin covers the leaf certificate. `badCertificateCallback` can get
+      // another certificate of the chain, so the check reads
+      // `SecureSocket.peerCertificate` (always the leaf) after the handshake
+      // and before the client writes any request bytes.
+      final io = HttpClient()
+        ..connectionTimeout = timeouts.connect
+        ..findProxy = ((_) => 'DIRECT')
+        ..connectionFactory = (url, _, _) => _connectPinned(url, capture, pin);
       client = IOClient(io);
     }
     _open.add(client);
     return client;
+  }
+
+  /// Opens a TLS connection and accepts it only when the leaf certificate
+  /// passes. Without [pin] the platform trust must accept the chain. With
+  /// [pin] the leaf digest must equal it at this host and port. A refused
+  /// connection is destroyed before the client writes request bytes, and its
+  /// certificate goes to [capture].
+  Future<ConnectionTask<Socket>> _connectPinned(
+    Uri url,
+    _Capture capture,
+    String? pin,
+  ) async {
+    final host = url.host;
+    final port = url.port;
+    var chainTrusted = true;
+    final task = await SecureSocket.startConnect(
+      host,
+      port,
+      context: pin != null
+          ? SecurityContext(withTrustedRoots: false)
+          : (_securityContext ?? SecurityContext.defaultContext),
+      onBadCertificate: (_) {
+        chainTrusted = false;
+        return true;
+      },
+    );
+    final checked = task.socket.then<Socket>((socket) {
+      final leaf = socket.peerCertificate;
+      final digest = leaf == null
+          ? null
+          : crypto.sha256.convert(leaf.der).toString();
+      final accepted =
+          digest != null &&
+          (pin == null
+              ? chainTrusted
+              : digest == pin &&
+                    _bareHost(host) == _bareHost(endpoint.host) &&
+                    port == _effectivePort);
+      if (!accepted) {
+        socket.destroy();
+        if (digest != null) {
+          capture.rejected = _RejectedCertificate(host, port, digest);
+        }
+        throw const _CertificateRefused();
+      }
+      return socket;
+    });
+    return ConnectionTask.fromSocket(checked, task.cancel);
   }
 
   void _release(http.Client client) {
@@ -570,6 +612,7 @@ class WsdClient {
       _emit('request CancelJob', envelope);
       final req =
           http.AbortableRequest('POST', endpoint, abortTrigger: abort.future)
+            ..followRedirects = false
             ..headers['Content-Type'] = 'application/soap+xml; charset=utf-8'
             ..bodyBytes = utf8.encode(envelope);
       // One deadline covers the headers and the body.
@@ -762,6 +805,7 @@ class WsdClient {
       client = _acquire(capture);
       final req =
           http.AbortableRequest('POST', endpoint, abortTrigger: abort.future)
+            ..followRedirects = false
             ..headers['Content-Type'] = 'application/soap+xml; charset=utf-8'
             ..bodyBytes = utf8.encode(envelope);
       final res = await client
@@ -849,6 +893,14 @@ Future<T> _mapFaults<T>(Future<T> Function() run) async {
 /// The certificate that the handshake of one request rejected.
 class _Capture {
   _RejectedCertificate? rejected;
+}
+
+/// The connection check refused the certificate of the peer.
+class _CertificateRefused implements Exception {
+  const _CertificateRefused();
+
+  @override
+  String toString() => 'the scanner certificate was refused';
 }
 
 class _RejectedCertificate {

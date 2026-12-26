@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,11 +7,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:merescan/ui/mac/settings_relay.dart';
 import 'package:merescan/ui/mac/settings_snapshot.dart';
 import 'package:merescan/ui/scanner_controller.dart';
+import 'package:merescan/ui/scan_session.dart';
 import 'package:merescan/ui/scanner_store.dart';
 import 'package:merescan/wsd/wsd.dart';
 
 import '../../wsd/fake_scanner.dart';
 import '../support.dart';
+
+class _GatedTrustClient extends WsdClient {
+  _GatedTrustClient(super.endpoint, this.started, this.release)
+    : super(busyRetryDelays: const []);
+  final Completer<void> started;
+  final Completer<void> release;
+
+  @override
+  Future<ScannerCapabilities> getScannerElements() async {
+    if (!started.isCompleted) started.complete();
+    await release.future;
+    throw CertificateUntrusted(
+      host: endpoint.host,
+      port: endpoint.port,
+      observedDigest: List.filled(64, 'a').join(),
+    );
+  }
+}
 
 /// Stands for the native host: it forwards calls between the two engines and
 /// owns the window state.
@@ -357,6 +377,44 @@ void main() {
   });
 
   group('trust decisions', () {
+    test(
+      'closing Settings releases a late certificate prompt to the main window',
+      () async {
+        final challengeStarted = Completer<void>();
+        final releaseChallenge = Completer<void>();
+        client.dispose();
+        host.dispose();
+        h.session.dispose();
+        h = SessionHarness(
+          root,
+          clientFactory: (e, t, {pin}) => e.port == 3911
+              ? _GatedTrustClient(e, challengeStarted, releaseChallenge)
+              : WsdClient(e, trace: t, busyRetryDelays: const []),
+        );
+        native = _Native();
+        host = SettingsRelayHost(
+          controller: h.controller,
+          session: h.session,
+          link: native.main,
+        );
+        client = SettingsRelayClient(native.settings);
+        await openWindow();
+        await command('add', {'address': address()});
+        await h.session.connect();
+        await command('add', {'address': '192.0.2.20:3911'});
+        final selected = h.controller.scanners.last.id;
+        final selecting = command('select', {'id': selected});
+        await challengeStarted.future;
+        await native.close();
+        releaseChallenge.complete();
+        await selecting;
+        await pumpEventQueue();
+        expect(h.controller.trustRequest, isNotNull);
+        expect(h.controller.trustRequest!.owner, isNull);
+        expect(h.session.phase, SessionPhase.connecting);
+      },
+    );
+
     TrustRequest request(SavedScanner scanner, {Object? owner}) =>
         h.controller.requestTrust(
           scanner,
