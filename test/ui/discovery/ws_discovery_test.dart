@@ -23,11 +23,12 @@ void main() {
         bind: () => RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0),
         target: InternetAddress.loopbackIPv4,
         port: responder.socket.port,
-        deadline: const Duration(milliseconds: 80),
+        // Wall-clock waits: 80 ms failed under a loaded parallel test run.
+        deadline: const Duration(seconds: 1),
         retransmitDelay: const Duration(milliseconds: 20),
       ),
       messageIdFactory: () => 'urn:uuid:probe-id',
-      deadline: const Duration(milliseconds: 80),
+      deadline: const Duration(seconds: 1),
     ).search();
     responder.sendReplies = true;
     final events = await search.events.toList();
